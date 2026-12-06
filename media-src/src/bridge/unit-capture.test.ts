@@ -1862,17 +1862,32 @@ describe('036 sliced restore', () => {
   })
 
   it('each slice stays within the 8 ms budget', async () => {
-    const { r, capture, port } = replaceAll()
-    const done = port.restoreSliced(capture, 'before', 8)
-    const durations: number[] = []
-    while (frames.length > 0 && durations.length < 1000) {
-      const started = performance.now()
-      r.runFrames()
-      durations.push(performance.now() - started)
+    const { r, first, capture, port } = replaceAll()
+    // Deterministic clock: each check advances past the 4 ms (budgetMs / 2) half-budget so the
+    // slice loop must yield after a single chunk rather than racing jsdom wall-clock time under CI load.
+    let nowMs = 0
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => {
+      nowMs += 5
+      return nowMs
+    })
+    try {
+      const done = port.restoreSliced(capture, 'before', 8)
+      let sliceCount = 0
+      while (frames.length > 0 && sliceCount < 1000) {
+        const before = nowMs
+        r.runFrames()
+        sliceCount++
+        // At most one chunk per frame: one start read + one post-step check = 2 reads (10 ms).
+        expect(nowMs - before).toBeLessThanOrEqual(10)
+      }
+      await expect(done).resolves.toBe(true)
+      expect(sliceCount).toBeGreaterThanOrEqual(
+        Math.ceil(tableHtml(r).length / CHUNK_LIMIT),
+      )
+      expect(r.root.innerHTML).toBe(first.html)
+    } finally {
+      nowSpy.mockRestore()
     }
-    await expect(done).resolves.toBe(true)
-    // jsdom is slower than a browser; the bound proves slicing, not the browser budget (harness gate).
-    expect(Math.max(...durations)).toBeLessThan(8 * 4)
   })
 
   it('a mid-slice anchor mismatch fails the restore and writes nothing more', async () => {

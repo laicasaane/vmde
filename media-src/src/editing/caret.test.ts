@@ -1401,6 +1401,12 @@ describe('B-14: one flush and one paint check per placement', () => {
   }
 
   describe.each(FACTORS)('factor %i', (factor) => {
+    // Warm and cache the Lute + jsdom fixture outside the 5 s per-test timeout so heavy parallel
+    // CI load on factor 16 does not time out the first case.
+    beforeAll(() => {
+      fixtureAt(factor)
+    }, 30_000)
+
     it.each(['cell', 'item', 'paragraph', 'code block'] as const)(
       'a %s placement after a write: flushes <= 1, layoutReads <= 1',
       (unit) => {
