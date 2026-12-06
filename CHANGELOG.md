@@ -41,6 +41,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - Add, retitle, change or remove callouts in IR, WYSIWYG and Split, with one Undo per change.
 - Zoomable diagrams have pan, zoom, reset and full-screen controls. Press `0` to reset a focused mindmap.
 - Mermaid shows errors at the diagram and warns when it falls back to another layout or class-diagram labels overlap.
+- Choose Mermaid’s built-in Layered layout (`layered`) in `vmde.diagram.mermaid.layout` for graph diagrams.
 - Wiki completion remembers pages across restarts and updates live for `vmde.wiki.root`, `vmde.wiki.enabled` and exclusions in `vmde.wiki.exclude`.
 - Wiki links and completion recognize front-matter aliases. A matching filename takes priority.
 - Copy cells or fold the YAML properties table. In IR and WYSIWYG, edit, add, remove or reorder properties with one Undo per change.
@@ -98,10 +99,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - Shift+Arrow extends text selections inside table cells. At a cell edge it can select adjacent cells.
 - Escape returns focus from the IR callout menu, and the WYSIWYG heading popover closes when the caret leaves its heading.
 - WaveDrom follows the content theme in Preview, Mermaid C4 labels stay legible and D2 labels keep their layout.
+- Updating Mermaid to 12.4.1 (with `@mermaid-js/layout-elk` 1.0.2) prevents node labels from clipping inside flowchart shapes while keeping `dagre` as the default layout.
 
 ### Security
 
-- Mermaid 11.17.2 and KaTeX 0.18.11 fix security issues in diagram and math rendering.
+- Mermaid 12.4.1 and KaTeX 0.18.11 fix security issues in diagram and math rendering.
 - Markmap 0.18.12 uses markdown-it 14.3.3 and linkify-it 5.0.2 to prevent excessive processing of long links.
 - DOMPurify 3.4.17 fixes cross-site scripting vulnerabilities in rendered content.
 
