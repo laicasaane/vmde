@@ -1337,14 +1337,16 @@
             "type": "string",
             "enum": [
               "dagre",
-              "elk"
+              "elk",
+              "layered"
             ],
             "enumDescriptions": [
               "Dagre — Mermaid's default layered layout (appearance unchanged).",
-              "ELK — Eclipse Layout Kernel: tighter graphs with orthogonal edge routing. Applies to graph diagrams (flowchart, class, state, ER)."
+              "ELK — Eclipse Layout Kernel: tighter graphs with orthogonal edge routing. Applies to graph diagrams (flowchart, class, state, ER).",
+              "Layered — Mermaid's built-in layered layout (Mermaid 12.3+): clean layer-by-layer placement for graph diagrams."
             ],
             "default": "dagre",
-            "description": "Layout engine for Mermaid graph diagrams. Use ELK for more compact graphs; other Mermaid diagram types are unaffected."
+            "description": "Layout engine for Mermaid graph diagrams. Use ELK for more compact graphs or Layered for Mermaid's built-in layered placement; other Mermaid diagram types are unaffected."
           },
           "vmde.diagram.mermaid.theme": {
             "order": 2,

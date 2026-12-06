@@ -7,6 +7,7 @@ import {
 import {
   applyMermaidTheme,
   mermaidInitSignature,
+  resolveMermaidLayout,
   resolveMermaidInit,
 } from './mermaid/mermaid-theme'
 import { reRenderMermaid } from './mermaid/mermaid-retheme'
@@ -434,7 +435,6 @@ function reThemeGeoAndD2(opts: { geo: boolean; d2: boolean }): void {
  *  changed-flag subset. D2's grouping lives ONLY here — it fires once when the mono SVG group
  *  re-themes (content flip) OR its own layout/theme changed, so the two sites can no longer
  *  double-render D2 or drift. `theme` is the effective light/dark mode the renderers paint with. */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: dispatches re-theme across every diagram engine's own theming mechanism; pre-existing (task 469 baseline)
 export function rethemeDiagrams(f: {
   theme: 'dark' | 'light'
   code: boolean
@@ -476,7 +476,7 @@ export function rethemeDiagrams(f: {
     // but not the theme, so it must bust the skip-gate too. The re-render itself needs no special ELK
     // setup — reRenderMermaid re-runs mermaid offscreen, and mermaid AWAITS the (synchronously registered)
     // ELK loader, which lazy-loads the adapter on demand; the offscreen poll waits it out.
-    const layout = win.__vmdeMermaidLayout === 'elk' ? 'elk' : 'dagre'
+    const layout = resolveMermaidLayout(win.__vmdeMermaidLayout)
     const sig = mermaidInitSignature(init, f.theme, layout)
     if (win.__vmdeLastMermaidSig !== sig) {
       reRenderMermaid(el, cdn, f.theme)

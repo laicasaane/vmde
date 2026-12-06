@@ -144,10 +144,10 @@ const BUDGETS = [
   ],
   [
     'media/vditor/dist/js/mermaid-layout-elk/mermaid-elk-main.js',
-    // ~74 KB thin adapter: the @mermaid-js/layout-elk render chunk + d3's curveLinear. elkjs is ALIASED
-    // to the shared window.__vmdeElk (elk-bundled-shim.ts) so it must NOT ship here — this ceiling is
-    // FAR below elkjs's ~1.4 MB, so a broken alias (elkjs leaking in) fails loudly (task 112).
-    110,
+    // ~1 MB: @mermaid-js/layout-elk 1.x dist is self-contained (carries Mermaid layout internals).
+    // elkjs is ALIASED to the shared window.__vmdeElk (elk-bundled-shim.ts) so it must NOT ship here —
+    // a leaked ~1.4 MB elkjs would push this past the ceiling and fail loudly (task 112).
+    1250,
     'separate mermaid-ELK layout adapter — lazy, only when vmde.diagram.mermaid.layout=elk',
   ],
   [

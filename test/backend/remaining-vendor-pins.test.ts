@@ -14,7 +14,7 @@ const readSource = (dir: string) =>
 
 describe('remaining renderer vendor pins', () => {
   it.each([
-    ['mermaid-layout-elk', '0.2.3'],
+    ['mermaid-layout-elk', '1.0.2'],
     ['elk', '0.12.0'],
     ['vega', '7.1.0'],
     ['threejs', '0.185.1'],

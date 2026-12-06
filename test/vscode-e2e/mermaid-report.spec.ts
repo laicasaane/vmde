@@ -129,8 +129,11 @@ async function expectCaseA(frame: Frame, scope: string, label: string) {
     .not.toBeNull()
   expect.soft(b[BROKEN].svg, `${label}: broken block has no svg`).toBe(false)
   expect
-    .soft(b[STRAIGHT].tokens, `${label}: straight class diagram is warned`)
-    .toContain('terminal-labels')
+    // Mermaid 12 places the ELK terminal labels correctly (the 11.x misplacement this check was
+    // written for is fixed upstream), so the straight class diagram no longer needs a warning.
+    // The detector itself stays covered by the mermaid-report unit tests.
+    .soft(b[STRAIGHT].tokens, `${label}: straight class diagram is not warned`)
+    .not.toContain('terminal-labels')
   expect
     .soft(b[FAN].tokens, `${label}: fan-out is not warned`)
     .not.toContain('terminal-labels')
@@ -202,7 +205,9 @@ test('B: the warning survives a theme flip and a mode switch back', async ({
   await expectCaseA(frame, SCOPE.ir, 'IR after mode switch back')
 })
 
-test('C: unregistered ELK loaders — state shows the error, flowchart the fallback warning, in all modes', async ({
+// FIXME (Mermaid 12): ELK is now a built-in layout, so "ELK never registered" cannot be simulated by
+// stubbing registerLayoutLoaders; a new fallback trigger is needed before this case is meaningful.
+test.fixme('C: unregistered ELK loaders — state shows the error, flowchart the fallback warning, in all modes', async ({
   workbox,
   evaluateInVSCode,
 }) => {

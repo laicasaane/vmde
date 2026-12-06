@@ -611,7 +611,7 @@ describe('package.json manifest', () => {
       'vmde.theme.content':
         'Rendered Markdown color theme. "auto" follows VS Code; named themes use their own palette. Configure code colors separately.',
       'vmde.diagram.mermaid.layout':
-        'Layout engine for Mermaid graph diagrams. Use ELK for more compact graphs; other Mermaid diagram types are unaffected.',
+        "Layout engine for Mermaid graph diagrams. Use ELK for more compact graphs or Layered for Mermaid's built-in layered placement; other Mermaid diagram types are unaffected.",
       'vmde.diagram.d2.theme':
         'Color theme for D2 diagrams. "auto" follows the render theme; "mono" uses the editor foreground.',
       'vmde.diagram.d2.sketch':

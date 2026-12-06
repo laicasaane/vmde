@@ -1,8 +1,8 @@
 Mermaid — generation of diagrams from text (mermaid-js/mermaid)
 Copyright (c) 2014 - present Knut Sveidqvist
 Licensed under the MIT License (see LICENSE).
-Vendored prebuilt: dist/mermaid.min.js @ v11.17.2
+Vendored prebuilt: dist/mermaid.min.js @ v12.4.1
 Upstream: https://github.com/mermaid-js/mermaid
 
-Vditor bundles Mermaid 11.6.0; VMDE vendors a newer 11.17.2 build (same major,
+Vditor bundles Mermaid 11.6.0; VMDE vendors a newer 12.4.1 build (same major,
 API-compatible) and copies it over Vditor's bundled copy at build time.

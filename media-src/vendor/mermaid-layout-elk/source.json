@@ -1,21 +1,21 @@
 {
   "package": "@mermaid-js/layout-elk",
-  "version": "0.2.3",
-  "fetchedFrom": "npm pack @mermaid-js/layout-elk@0.2.3",
-  "sourceCommit": "293b1c153a6f94c3a4a1d9cd5eae4dde609f1ec4",
-  "mermaidApiVersion": "11.17.2",
+  "version": "1.0.2",
+  "fetchedFrom": "npm pack @mermaid-js/layout-elk@1.0.2",
+  "sourceCommit": "2086904e76c692331e34a45d7cc3bc30860d040e",
+  "mermaidApiVersion": "12.4.1",
   "license": "MIT",
   "components": [
     {
       "ecosystem": "npm",
       "name": "@mermaid-js/layout-elk",
-      "version": "0.2.3"
+      "version": "1.0.2"
     }
   ],
   "files": {
     "mermaid-layout-elk.core.mjs": {
-      "sha256": "9b175d7121b2343fecd0daa3c154a6b9a70c6e1ba3fd772f9009583041d1a4ef"
+      "sha256": "fa449bdd4407cc8a4cf272cec795a8acbf549e23c4af21ecd99893a6b556cbff"
     }
   },
-  "note": "Built from the exact tagged source with Mermaid common-layout APIs supplied by the already-loaded pinned Mermaid runtime and elkjs left for the shared main-thread alias. This avoids the npm artifact accidentally embedding a second full Mermaid runtime."
+  "note": "esbuild bundle of the published dist/mermaid-layout-elk.core.mjs (self-contained: carries the Mermaid layout internals it needs); elkjs left external for the shared main-thread alias."
 }

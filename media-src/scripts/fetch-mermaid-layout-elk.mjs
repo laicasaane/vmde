@@ -9,6 +9,13 @@ import * as esbuild from 'esbuild'
 
 const PKG = '@mermaid-js/layout-elk'
 const RELEASES = {
+  '1.0.2': {
+    commit: '2086904e76c692331e34a45d7cc3bc30860d040e',
+    mermaid: '12.4.1',
+    // 1.x moved the ELK code into packages/mermaid (deep imports of Mermaid internals), so the thin
+    // source+shim build below no longer applies; bundle the published dist instead (self-contained).
+    bundleDist: true,
+  },
   '0.2.3': {
     commit: '293b1c153a6f94c3a4a1d9cd5eae4dde609f1ec4',
     mermaid: '11.17.2',
@@ -23,6 +30,53 @@ async function fetchSource(commit, name) {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`source fetch failed for ${name}: ${response.status}`)
   return response.text()
+}
+
+async function bundleFromDist({ temporary, packageRoot, version, release, manifest }) {
+  const deps = Object.entries(manifest.dependencies)
+    .filter(([name]) => name !== 'elkjs')
+    .map(([name, range]) => `${name}@${range}`)
+  execFileSync(
+    'npm',
+    ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', ...deps],
+    { cwd: packageRoot, stdio: 'pipe' },
+  )
+  const result = await esbuild.build({
+    entryPoints: [path.join(packageRoot, 'dist/mermaid-layout-elk.core.mjs')],
+    bundle: true,
+    external: ['elkjs/lib/elk.bundled.js'],
+    format: 'esm',
+    minify: true,
+    platform: 'browser',
+    write: false,
+  })
+  const runtime = Buffer.from(result.outputFiles[0].contents)
+  if (!runtime.toString('utf8').includes('elkjs/lib/elk.bundled.js')) {
+    throw new Error('layout-elk dist bundle lost its external ELK seam')
+  }
+  await fs.rm(vendorDir, { recursive: true, force: true })
+  await fs.mkdir(vendorDir, { recursive: true })
+  await fs.writeFile(path.join(vendorDir, 'mermaid-layout-elk.core.mjs'), runtime)
+  await fs.copyFile(path.join(packageRoot, 'LICENSE'), path.join(vendorDir, 'LICENSE'))
+  await fs.writeFile(
+    path.join(vendorDir, 'source.json'),
+    `${JSON.stringify(
+      {
+        package: PKG,
+        version,
+        fetchedFrom: `npm pack ${PKG}@${version}`,
+        sourceCommit: release.commit,
+        mermaidApiVersion: release.mermaid,
+        license: 'MIT',
+        components: [{ ecosystem: 'npm', name: PKG, version }],
+        files: { 'mermaid-layout-elk.core.mjs': { sha256: sha256(runtime) } },
+        note: 'esbuild bundle of the published dist/mermaid-layout-elk.core.mjs (self-contained: carries the Mermaid layout internals it needs); elkjs left external for the shared main-thread alias.',
+      },
+      null,
+      2,
+    )}\n`,
+  )
+  console.log(`[fetch-mermaid-layout-elk] pinned ${PKG}@${version} from dist (${Math.ceil(runtime.length / 1024)} KB)`)
 }
 
 async function main() {
@@ -60,6 +114,10 @@ async function main() {
 
     const sourceDir = path.join(temporary, 'src')
     await fs.mkdir(sourceDir)
+    if (release.bundleDist) {
+      await bundleFromDist({ temporary, packageRoot, version, release, manifest })
+      return
+    }
     for (const name of [
       'layouts',
       'render',

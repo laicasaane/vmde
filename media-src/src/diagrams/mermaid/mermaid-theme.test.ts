@@ -17,7 +17,11 @@ describe('applyMermaidTheme', () => {
     const win = fakeWin({ initialize: (cfg: any) => (seen = cfg) })
     applyMermaidTheme(win, 'forest')
     win.mermaid.initialize({ securityLevel: 'loose' })
-    expect(seen).toEqual({ securityLevel: 'loose', theme: 'forest' })
+    expect(seen).toEqual({
+      securityLevel: 'loose',
+      theme: 'forest',
+      layout: 'dagre',
+    })
   })
 
   it('wraps mermaid that is assigned later (Vditor lazy-loads it)', () => {
@@ -26,7 +30,7 @@ describe('applyMermaidTheme', () => {
     applyMermaidTheme(win, 'neutral')
     win.mermaid = { initialize: (cfg: any) => (seen = cfg) } // lazy assignment
     win.mermaid.initialize({ a: 1 })
-    expect(seen).toEqual({ a: 1, theme: 'neutral' })
+    expect(seen).toEqual({ a: 1, theme: 'neutral', layout: 'dagre' })
   })
 
   it('leaves initialize untouched for "auto" / empty', () => {
@@ -34,10 +38,10 @@ describe('applyMermaidTheme', () => {
     const win = fakeWin({ initialize: (cfg: any) => (seen = cfg) })
     applyMermaidTheme(win, 'auto')
     win.mermaid.initialize({ a: 1 })
-    expect(seen).toEqual({ a: 1 }) // no theme injected
+    expect(seen).toEqual({ a: 1, layout: 'dagre' }) // no theme injected
     applyMermaidTheme(win, undefined)
     win.mermaid.initialize({ b: 2 })
-    expect(seen).toEqual({ b: 2 })
+    expect(seen).toEqual({ b: 2, layout: 'dagre' })
   })
 
   it('re-themes on a later call without double-wrapping the original', () => {
@@ -46,7 +50,7 @@ describe('applyMermaidTheme', () => {
     applyMermaidTheme(win, 'forest')
     applyMermaidTheme(win, 'dark') // setting changed → re-init
     win.mermaid.initialize({ x: 1 })
-    expect(calls).toEqual([{ x: 1, theme: 'dark' }]) // latest theme, single wrap
+    expect(calls).toEqual([{ x: 1, theme: 'dark', layout: 'dagre' }]) // latest theme, single wrap
   })
 
   it('can fall back from a forced theme to auto (restores original)', () => {
@@ -55,7 +59,7 @@ describe('applyMermaidTheme', () => {
     applyMermaidTheme(win, 'dark')
     applyMermaidTheme(win, 'auto')
     win.mermaid.initialize({ a: 1 })
-    expect(seen).toEqual({ a: 1 }) // theme injection removed
+    expect(seen).toEqual({ a: 1, layout: 'dagre' }) // theme injection removed
   })
 
   it('injects a palette via base theme + themeVariables (object spec)', () => {
@@ -69,6 +73,7 @@ describe('applyMermaidTheme', () => {
     expect(seen).toEqual({
       securityLevel: 'loose',
       theme: 'base',
+      layout: 'dagre',
       themeVariables: { background: '#0d1117', darkMode: true },
     })
   })
@@ -78,7 +83,7 @@ describe('applyMermaidTheme', () => {
     const win = fakeWin({ initialize: (cfg: any) => (seen = cfg) })
     applyMermaidTheme(win, null)
     win.mermaid.initialize({ a: 1 })
-    expect(seen).toEqual({ a: 1 })
+    expect(seen).toEqual({ a: 1, layout: 'dagre' })
   })
 
   it('injects config.layout="elk" alongside the theme (task 112)', () => {
@@ -90,7 +95,7 @@ describe('applyMermaidTheme', () => {
     expect(seen).toEqual({ a: 1, theme: 'forest', layout: 'elk' })
   })
 
-  it('reads the layout global LIVE per initialize call — elk with no theme, nothing for dagre/unset', () => {
+  it('reads the layout global LIVE per initialize call — elk with no theme, explicit dagre for dagre/unset', () => {
     let seen: any
     const win = fakeWin({ initialize: (cfg: any) => (seen = cfg) })
     applyMermaidTheme(win, 'auto') // no theme injected
@@ -98,14 +103,18 @@ describe('applyMermaidTheme', () => {
     win.__vmdeMermaidLayout = 'elk'
     win.mermaid.initialize({ a: 1 })
     expect(seen).toEqual({ a: 1, layout: 'elk' })
-    // dagre = mermaid's default → nothing injected.
+    // layered passes straight through to Mermaid's built-in layout.
+    win.__vmdeMermaidLayout = 'layered'
+    win.mermaid.initialize({ d: 4 })
+    expect(seen).toEqual({ d: 4, layout: 'layered' })
+    // dagre is injected explicitly (Mermaid 12 defaults to elk).
     win.__vmdeMermaidLayout = 'dagre'
     win.mermaid.initialize({ b: 2 })
-    expect(seen).toEqual({ b: 2 })
-    // unset → nothing injected.
+    expect(seen).toEqual({ b: 2, layout: 'dagre' })
+    // unset → dagre too.
     win.__vmdeMermaidLayout = undefined
     win.mermaid.initialize({ c: 3 })
-    expect(seen).toEqual({ c: 3 })
+    expect(seen).toEqual({ c: 3, layout: 'dagre' })
   })
 
   it('exposes auto + the built-in mermaid themes + the palettes', () => {
@@ -208,6 +217,13 @@ describe('mermaidInitSignature', () => {
     // elk changes the geometry → must differ so rethemeDiagrams re-renders on a layout flip.
     expect(mermaidInitSignature(init, 'dark', 'elk')).not.toBe(
       mermaidInitSignature(init, 'dark', 'dagre'),
+    )
+    // layered also changes geometry and differs from both dagre and elk.
+    expect(mermaidInitSignature(init, 'dark', 'layered')).not.toBe(
+      mermaidInitSignature(init, 'dark', 'dagre'),
+    )
+    expect(mermaidInitSignature(init, 'dark', 'layered')).not.toBe(
+      mermaidInitSignature(init, 'dark', 'elk'),
     )
     // The auto (null-init) branch too.
     expect(mermaidInitSignature(null, 'dark', 'elk')).toBe('auto:dark|elk')

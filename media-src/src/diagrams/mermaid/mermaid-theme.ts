@@ -117,6 +117,13 @@ export function resolveMermaidInit(
   return null
 }
 
+/** The Mermaid layouts selectable via `vmde.diagram.mermaid.layout`; anything else means dagre. */
+type MermaidLayout = 'dagre' | 'elk' | 'layered'
+
+export function resolveMermaidLayout(value: unknown): MermaidLayout {
+  return value === 'elk' || value === 'layered' ? value : 'dagre'
+}
+
 /**
  * A stable string identity of the resolved mermaid init, for the theme-flip skip in
  * `rethemeDiagrams` (task 164 §1). A NON-null init (explicit/paired palette) is mode-INDEPENDENT —
@@ -133,9 +140,9 @@ export function mermaidInitSignature(
   const base = init === null ? `auto:${mode}` : JSON.stringify(init)
   // Layout (dagre|elk, task 112) is orthogonal to the theme but ALSO changes the SVG geometry, so a
   // layout flip must bust the signature — otherwise rethemeDiagrams would skip the re-render and leave
-  // the old layout on screen. Only fold in the non-default 'elk', so every existing dagre signature
-  // (and its stored `__vmdeLastMermaidSig` value) is byte-unchanged.
-  return layout === 'elk' ? `${base}|elk` : base
+  // the old layout on screen. Only fold in a non-default layout (elk|layered), so every existing
+  // dagre signature (and its stored `__vmdeLastMermaidSig` value) is byte-unchanged.
+  return layout === 'elk' || layout === 'layered' ? `${base}|${layout}` : base
 }
 
 export function applyMermaidTheme(
@@ -168,16 +175,16 @@ export function applyMermaidTheme(
     const v = win.__vmdeMermaidVars
     // Always wrap (task 112): besides theme/themeVariables, inject `config.layout` from the LIVE
     // `win.__vmdeMermaidLayout` at each initialize call. Layout can flip without a theme change, so
-    // reading it per-call (not baking it into the closure) keeps a live setting flip correct. Only the
-    // non-default 'elk' is injected — dagre is mermaid's default, left unset — so a dagre doc's
-    // initialize is byte-equivalent to the old orig path.
+    // reading it per-call (not baking it into the closure) keeps a live setting flip correct. The
+    // resolved layout is injected explicitly: Mermaid 12 changed its own default layout to 'elk',
+    // so leaving dagre unset would silently route every graph diagram through ELK.
     m.initialize = (cfg: any) => {
-      const layout = win.__vmdeMermaidLayout === 'elk' ? 'elk' : null
+      const layout = resolveMermaidLayout(win.__vmdeMermaidLayout)
       const result = orig({
         ...cfg,
         ...(t ? { theme: t } : {}),
         ...(v ? { themeVariables: v } : {}),
-        ...(layout ? { layout } : {}),
+        layout,
       })
       // Register the ELK layout loaders AFTER mermaid's own initialize (task 112): mermaid lazily
       // (re)initialises its layout-algorithm registry on initialize and WIPES an earlier registration,

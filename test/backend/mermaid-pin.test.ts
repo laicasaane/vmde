@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // Pinned, vendored Mermaid build (media-src/vendor/mermaid) — see tasks/86.
-// Vditor bundles 11.6.0; we vendor a newer same-major build. These guard the pin's
+// Vditor bundles 11.6.0; we vendor a newer build. These guard the pin's
 // integrity + MIT attribution so a corrupted file, a forgotten source.json bump, or a
 // dropped notice fails CI. build.mjs `syncMermaid` enforces the same sha256 and copies
 // LICENSE/NOTICE into the shipped media/ tree.
@@ -15,13 +15,13 @@ const read = (f: string) => readFileSync(VENDOR + f)
 const source = JSON.parse(read('source.json').toString())
 
 describe('vendored Mermaid pin', () => {
-  it('pins the advisory-clean Mermaid release approved by task 518', () => {
-    expect(source.version).toBe('11.17.2')
+  it('pins the Mermaid release vendored for the label-clip fix and Layered layout', () => {
+    expect(source.version).toBe('12.4.1')
   })
 
-  it('records the package, an 11.x version, and MIT license', () => {
+  it('records the package, a 12.x version, and MIT license', () => {
     expect(source.package).toBe('mermaid')
-    expect(source.version).toMatch(/^11\.\d+\.\d+$/)
+    expect(source.version).toMatch(/^12\.\d+\.\d+$/)
     expect(source.license).toBe('MIT')
   })
 
