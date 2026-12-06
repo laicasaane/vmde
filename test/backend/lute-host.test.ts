@@ -271,6 +271,35 @@ describe('lute-host renderForMode', () => {
       })
     })
 
+    it('renders Preview HTML via Md2HTML, honoring reflowLineBreaks and wiki chips', () => {
+      const html = renderForMode(
+        ROOT,
+        '# Title\n\nline one\nline two\n\n[[Wiki Page]]\n',
+        'preview',
+        true,
+      )
+      expect(html).toContain('<h1')
+      expect(html).toContain('Title</h1>')
+      expect(html).not.toContain('data-block="0"')
+      expect(html).toContain('<br />')
+      expect(html).toContain('wiki-link-chip')
+
+      const reflowed = renderForMode(
+        ROOT,
+        'line one\nline two\n',
+        'preview',
+        false,
+        undefined,
+        true,
+      )
+      expect(reflowed).toContain('line one\nline two')
+      expect(reflowed).not.toContain('<br')
+
+      // Confirm soft-break state was restored after the reflowed Preview pass.
+      const after = renderForMode(ROOT, 'line one\nline two\n', 'preview')
+      expect(after).toContain('<br')
+    })
+
     it.each([
       [
         'paragraphs, headings, nested loose lists, and CRLF',

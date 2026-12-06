@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { showRealToolbarInOverlay } from './prerender-overlay'
+import {
+  bridgePrepaintScroll,
+  showRealToolbarInOverlay,
+} from './prerender-overlay'
 import { TWO_ROWS_CLASS } from './toolbar-overflow'
 import { COLLAPSED_CLASS, receiveToolbarCollapsed } from './toolbar-collapse'
 
@@ -114,5 +117,84 @@ describe('showRealToolbarInOverlay', () => {
     expect(copy.classList.contains(TWO_ROWS_CLASS)).toBe(true)
     expect(rows[1].hidden).toBe(false)
     expect(rows[1].querySelector('[data-type="more"]')).not.toBeNull()
+  })
+
+  it('marks Preview active and disables edit controls when opening in Readonly Preview', () => {
+    const overlay = document.createElement('div')
+    overlay.id = 'vmde-prerender'
+    const placeholder = document.createElement('div')
+    placeholder.className = 'vditor-toolbar'
+    overlay.append(placeholder)
+    document.body.append(overlay)
+
+    const real = document.createElement('div')
+    real.className = 'vditor-toolbar'
+    real.innerHTML =
+      '<div class="vditor-toolbar__item"><button data-type="bold"></button></div>' +
+      '<div class="vditor-toolbar__item"><button data-type="edit-mode"></button></div>' +
+      '<div class="vditor-toolbar__item"><button data-type="preview"></button></div>' +
+      '<div class="vditor-toolbar__item"><button data-type="outline"></button></div>'
+    ;(window as unknown as { vditor: unknown }).vditor = {
+      vditor: { toolbar: { element: real } },
+    }
+
+    showRealToolbarInOverlay(true)
+
+    const copy = overlay.querySelector('.vditor-toolbar') as HTMLElement
+    expect(
+      copy
+        .querySelector('[data-type="preview"]')
+        ?.classList.contains('vditor-menu--current'),
+    ).toBe(true)
+    expect(
+      copy
+        .querySelector('[data-type="bold"]')
+        ?.classList.contains('vditor-menu--disabled'),
+    ).toBe(true)
+    expect(
+      copy
+        .querySelector('[data-type="edit-mode"]')
+        ?.classList.contains('vditor-menu--disabled'),
+    ).toBe(true)
+    expect(
+      copy
+        .querySelector('[data-type="outline"]')
+        ?.classList.contains('vditor-menu--disabled'),
+    ).toBe(false)
+  })
+})
+
+describe('bridgePrepaintScroll', () => {
+  it('scrolls the Preview surface and stops prepaint capture when Preview is open', () => {
+    const previewWrap = document.createElement('div')
+    previewWrap.className = 'vditor-preview'
+    previewWrap.style.display = 'block'
+    const previewReset = document.createElement('div')
+    previewReset.className = 'vditor-reset'
+    previewReset.style.overflowY = 'auto'
+    Object.defineProperty(previewReset, 'scrollHeight', { value: 2000 })
+    Object.defineProperty(previewReset, 'clientHeight', { value: 500 })
+    previewReset.scrollTop = 0
+    previewWrap.append(previewReset)
+    document.body.append(previewWrap)
+    ;(window as unknown as { vditor: unknown }).vditor = {
+      vditor: {
+        preview: { element: previewWrap, previewElement: previewReset },
+      },
+    }
+    let stopped = false
+    ;(window as unknown as { __vmdeScroll?: unknown }).__vmdeScroll = {
+      intent: 320,
+      active: true,
+      stop: () => {
+        stopped = true
+      },
+    }
+
+    bridgePrepaintScroll(false)
+
+    expect(previewReset.scrollTop).toBe(320)
+    expect(stopped).toBe(true)
+    delete (window as unknown as { __vmdeScroll?: unknown }).__vmdeScroll
   })
 })

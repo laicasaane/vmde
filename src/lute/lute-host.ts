@@ -64,6 +64,7 @@ const LUTE_REL = 'media/vditor/dist/js/lute/lute.min.js'
 const MAX_PRERENDER_CHARS = 10_000
 
 export type EditorMode = 'ir' | 'wysiwyg' | 'sv'
+export type PrerenderMode = EditorMode | 'preview'
 
 let lute:
   | {
@@ -72,6 +73,7 @@ let lute:
       VditorIRDOM2Md(html: string): string
       Md2HTML(md: string): string
       SetHeadingID(b: boolean): void
+      SetSoftBreak2HardBreak(b: boolean): void
       SetToC(b: boolean): void
       SetMark(b: boolean): void
       SetSup(b: boolean): void
@@ -375,13 +377,14 @@ export function reserializeMarkdown(
 export function renderForMode(
   extensionFsPath: string,
   markdown: string,
-  mode: EditorMode,
+  mode: PrerenderMode,
   wikiEnabled = false,
   markdownExtensions: MarkdownExtensionOptions = {
     toc: false,
     mark: false,
     supSub: false,
   },
+  reflowLineBreaks = false,
 ): string | undefined {
   if (mode === 'sv') return undefined
   if (!lute) {
@@ -401,16 +404,26 @@ export function renderForMode(
     // counts wouldn't line up and the repair would bail out.
     const warm = lute as NonNullable<typeof lute>
     setMarkdownExtensions(warm, markdownExtensions)
-    const html =
-      mode === 'wysiwyg'
-        ? repairWysiwygBlocks(
-            repairWysiwygDom(warm.Md2VditorDOM(md), () => warm.Md2HTML(md)),
-            () => md,
-          )
-        : repairIrBlocks(
-            restoreCellGaps(warm.Md2VditorIRDOM(md), () => warm.Md2HTML(md)),
-            () => md,
-          )
+    let html: string
+    if (mode === 'preview') {
+      // Match preview-render.ts: only flip soft-break handling for the Preview HTML pass, then restore.
+      if (reflowLineBreaks) warm.SetSoftBreak2HardBreak(false)
+      try {
+        html = warm.Md2HTML(md)
+      } finally {
+        if (reflowLineBreaks) warm.SetSoftBreak2HardBreak(true)
+      }
+    } else if (mode === 'wysiwyg') {
+      html = repairWysiwygBlocks(
+        repairWysiwygDom(warm.Md2VditorDOM(md), () => warm.Md2HTML(md)),
+        () => md,
+      )
+    } else {
+      html = repairIrBlocks(
+        restoreCellGaps(warm.Md2VditorIRDOM(md), () => warm.Md2HTML(md)),
+        () => md,
+      )
+    }
     // The host Lute has no wiki custom renderer, so [[links]] come back as literal
     // text. For a wiki file, rewrite them to the same chip spans the live editor
     // emits so the instant-paint overlay shows styled chips, not raw [[…]].

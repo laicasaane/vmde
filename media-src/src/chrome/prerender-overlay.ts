@@ -15,7 +15,40 @@ import { flowToolbarOnce } from './toolbar-overflow'
 // placeholder bar: the teaser shows the actual toolbar (exact layout + icons, no
 // host-side replication) during the Lute wait, and it's dropped with the overlay
 // at the swap. Best-effort — a missing element just leaves the empty bar.
-export function showRealToolbarInOverlay() {
+// Mirrors Vditor's `Constants.EDIT_TOOLBARS.concat(["both", "edit-mode", "devtools"])` in
+// `toolbar/Preview.ts` so the prerender toolbar clone already shows Readonly Preview's disabled
+// editing controls before live Vditor finishes booting.
+const PREVIEW_DISABLED_TOOLBARS = [
+  'emoji',
+  'headings',
+  'bold',
+  'italic',
+  'strike',
+  'link',
+  'list',
+  'ordered-list',
+  'outdent',
+  'indent',
+  'check',
+  'line',
+  'quote',
+  'code',
+  'inline-code',
+  'insert-after',
+  'insert-before',
+  'upload',
+  'record',
+  'table',
+  'both',
+  'edit-mode',
+  'devtools',
+] as const
+
+const PREVIEW_DISABLED_SELECTOR = PREVIEW_DISABLED_TOOLBARS.map(
+  (name) => `[data-type="${name}"]`,
+).join(',')
+
+export function showRealToolbarInOverlay(openInPreview = false) {
   // With i18n passed inline (window.VditorI18n, injected by the host before main.js)
   // Vditor builds the toolbar synchronously in its constructor, so the element is
   // usually present the instant `new Vditor()` returns. Still poll per frame as a
@@ -34,15 +67,26 @@ export function showRealToolbarInOverlay() {
         ensureToolbarRows(clone)
         // Task 631 F2: the copy shows the remembered collapsed state from its first frame.
         renderToolbarCopy(clone)
-        // indent/outdent start disabled in the live editor (Vditor's EditMode
-        // calls disableToolbar(["outdent","indent"]) until the caret is in a
-        // list). The static clone hasn't run that, so grey them out to match the
-        // default state and avoid a flicker when the real toolbar takes over.
-        clone
-          .querySelectorAll('[data-type="indent"],[data-type="outdent"]')
-          .forEach((el) => {
+        if (openInPreview) {
+          // Match live Readonly Preview from frame 1 so the toolbar does not flash enabled edit
+          // controls before swapping to Preview.
+          clone.querySelectorAll(PREVIEW_DISABLED_SELECTOR).forEach((el) => {
             el.classList.add('vditor-menu--disabled')
           })
+          clone
+            .querySelector('[data-type="preview"]')
+            ?.classList.add('vditor-menu--current')
+        } else {
+          // indent/outdent start disabled in the live editor (Vditor's EditMode
+          // calls disableToolbar(["outdent","indent"]) until the caret is in a
+          // list). The static clone hasn't run that, so grey them out to match the
+          // default state and avoid a flicker when the real toolbar takes over.
+          clone
+            .querySelectorAll('[data-type="indent"],[data-type="outdent"]')
+            .forEach((el) => {
+              el.classList.add('vditor-menu--disabled')
+            })
+        }
         bar.replaceWith(clone)
         // Task 642: the copy must show the rows the live toolbar will show, so one synchronous flow
         // pass runs on it once it is attached (the pass reads real widths). The live pass takes
@@ -144,8 +188,12 @@ export function bridgePrepaintScroll(willStream: boolean): void {
   else bridgeMonolithicScroll(cap)
 }
 
-function irEditorEl(): HTMLElement | undefined {
-  return (window.vditor as any)?.vditor?.ir?.element as HTMLElement | undefined
+function activeScrollSurfaceEl(): HTMLElement | undefined {
+  const inner = (window.vditor as any)?.vditor
+  if (inner?.preview?.element?.style.display === 'block') {
+    return inner.preview.previewElement as HTMLElement | undefined
+  }
+  return inner?.ir?.element as HTMLElement | undefined
 }
 
 // Streaming path: re-apply intent across the ~3 s load window (content grows; the
@@ -154,7 +202,7 @@ function bridgeStreamingScroll(cap: PrepaintCapture): void {
   let frames = 0
   let keysStopped = false
   const tick = () => {
-    const editorEl = irEditorEl()
+    const editorEl = activeScrollSurfaceEl()
     if (editorEl) {
       if (cap.intent === 0) {
         cap.stop?.()
@@ -185,7 +233,7 @@ function bridgeStreamingScroll(cap: PrepaintCapture): void {
 // fully back to native scrolling. No scroll guard, no timer.
 function bridgeMonolithicScroll(cap: PrepaintCapture): void {
   const apply = () => {
-    const editorEl = irEditorEl()
+    const editorEl = activeScrollSurfaceEl()
     if (!editorEl) {
       requestAnimationFrame(apply)
       return

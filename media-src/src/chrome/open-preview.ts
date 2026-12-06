@@ -28,16 +28,23 @@ export function previewShowing(): boolean {
   return previewButton()?.classList.contains(CURRENT_CLASS) ?? false
 }
 
-export function openInPreview(): void {
+export function openInPreview(options?: { syncRender?: boolean }): void {
   const btn = previewButton()
   if (!btn) return
   // Already showing the preview (a re-init that kept the state) — clicking again would toggle it
   // back OFF, which is the opposite of what the setting asks for.
   if (btn.classList.contains(CURRENT_CLASS)) return
+  const syncWindow = window as typeof window & {
+    __vmdeSyncPreviewRender?: boolean
+  }
   programmatic = true
+  // Initial Readonly Preview open renders synchronously inside Vditor's after() before the
+  // prerender overlay is removed, preventing an empty-pane flash before setTimeout(0) fires.
+  if (options?.syncRender) syncWindow.__vmdeSyncPreviewRender = true
   try {
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   } finally {
+    if (options?.syncRender) delete syncWindow.__vmdeSyncPreviewRender
     programmatic = false
   }
 }

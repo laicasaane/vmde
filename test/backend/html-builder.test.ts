@@ -138,6 +138,34 @@ describe('buildWebviewHtml', () => {
       expect(html).toContain('vditor-wysiwyg')
     })
 
+    it('uses Readonly Preview surface structure when openInPreview is true', () => {
+      const html = buildWebviewHtml(
+        defaults({
+          preRenderedHtml: '<h1>Preview</h1><p>body</p>',
+          savedMode: 'sv',
+          openInPreview: true,
+        }),
+      )
+      expect(html).toContain(
+        '<div class="vditor-content" data-vmde-source-pane="hidden"><div class="vditor-preview" style="display:block"><div class="vditor-reset"><h1>Preview</h1><p>body</p></div></div></div>',
+      )
+      expect(html).not.toContain('vditor-ir')
+      expect(html).not.toContain('vditor-wysiwyg')
+    })
+
+    it('emits Preview section-indent script when openInPreview and sectionIndent are true', () => {
+      const html = buildWebviewHtml(
+        defaults({
+          preRenderedHtml: '<h1>Preview</h1><p>body</p>',
+          savedMode: 'sv',
+          openInPreview: true,
+          config: { ...defaults().config, sectionIndent: true },
+        }),
+      )
+      expect(html).toContain('#vmde-prerender .vditor-preview > .vditor-reset')
+      expect(html).toContain('data-vmde-indent-root')
+    })
+
     it('adds vditor--dark class in dark theme', () => {
       const html = buildWebviewHtml(
         defaults({ preRenderedHtml: '<p>dark</p>', theme: 'dark' }),

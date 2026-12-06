@@ -69,6 +69,23 @@ describe('openInPreview', () => {
     h.inner = toolbarWith(null)
     expect(() => openInPreview()).not.toThrow()
   })
+
+  it('sets __vmdeSyncPreviewRender only during the click when syncRender is true', () => {
+    const btn = previewButton(false)
+    let seenDuringClick: boolean | undefined
+    btn.addEventListener('click', () => {
+      seenDuringClick = (window as { __vmdeSyncPreviewRender?: boolean })
+        .__vmdeSyncPreviewRender
+    })
+    h.inner = toolbarWith(btn)
+
+    openInPreview({ syncRender: true })
+
+    expect(seenDuringClick).toBe(true)
+    expect(
+      (window as { __vmdeSyncPreviewRender?: boolean }).__vmdeSyncPreviewRender,
+    ).toBeUndefined()
+  })
 })
 
 /**

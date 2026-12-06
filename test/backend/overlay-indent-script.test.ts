@@ -176,5 +176,50 @@ describe.skipIf(!BUILT)(
         expect(mark('Third')).toBe('2')
       })
     }
+
+    it('preview: the emitted script marks every top-level block like the live controller', () => {
+      const preRenderedHtml = renderForMode(ROOT, DOC, 'preview') as string
+      const html = buildWebviewHtml({
+        ...params(DOC, 'ir'),
+        preRenderedHtml,
+        openInPreview: true,
+      })
+      const overlay =
+        /<div id="vmde-prerender"[\s\S]*?<\/div><\/div><\/div><\/div>/.exec(
+          html,
+        )
+      const script = [
+        ...html.matchAll(/<script nonce="[^"]*">([\s\S]*?)<\/script>/g),
+      ]
+        .map((m) => m[1])
+        .find((s) => s.includes('data-vmde-indent-root'))
+      expect(overlay, 'preview overlay markup').not.toBeNull()
+      expect(script, 'preview indent script').toBeDefined()
+      document.body.innerHTML = overlay![0]
+      new Function(script as string)()
+      const root = document.querySelector(
+        '#vmde-prerender .vditor-preview > .vditor-reset',
+      )!
+      expect(root.hasAttribute('data-vmde-indent-root')).toBe(true)
+      const overlayResult = [...root.children].map(
+        (c) => c.getAttribute('data-vmde-indent') ?? '0',
+      )
+
+      const live = document.createElement('div')
+      live.className = 'vditor-reset'
+      live.innerHTML = preRenderedHtml
+      document.body.append(live)
+      const controller = installSectionIndent(
+        { preview: { previewElement: live } } as unknown as InnerVditor,
+        true,
+      )
+      const liveResult = [...live.children].map(
+        (c) => c.getAttribute('data-vmde-indent') ?? '0',
+      )
+      controller.dispose()
+      live.remove()
+
+      expect(overlayResult).toEqual(liveResult)
+    })
   },
 )

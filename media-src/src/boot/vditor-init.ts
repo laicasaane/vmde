@@ -687,12 +687,15 @@ export function initVditor(
           )
         if (openPreviewFirst) {
           // Task 643: no edit view and no stream. The text waits for the first switch to an edit
-          // mode (ensureEditView); the helpers and the Preview toggle run against the empty shell.
+          // mode (ensureEditView); finishInit wires Preview hooks while the prerender overlay is
+          // still up, then openInPreview renders synchronously so the overlay swaps directly to the
+          // populated Preview pane with no empty-pane flash.
           beginDeferredEditView(msg.content, defaultOptions.mode ?? 'ir')
           recordOpenMetrics({ surface: 'preview' })
-          removePrerenderOverlay()
           finishInit(false)
-          openInPreview()
+          openInPreview({ syncRender: true })
+          removePrerenderOverlay()
+          bridgePrepaintScroll(false)
           return
         }
 
@@ -836,7 +839,7 @@ export function initVditor(
   })
   // Vditor built its toolbar synchronously above (icons and all); surface it in
   // the instant-paint overlay now, while Lute is still loading (see helper).
-  showRealToolbarInOverlay()
+  showRealToolbarInOverlay(openPreviewFirst)
   // Failsafe: after() normally drops the overlay in ~150 ms. But if the webview's
   // own Lute script never loads (network/resource failure), after() never fires
   // and the overlay would stay forever — a frozen, non-interactive teaser. Force

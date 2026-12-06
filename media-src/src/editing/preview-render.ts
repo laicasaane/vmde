@@ -90,6 +90,7 @@ interface PreviewWindow {
     renderId?: number,
   ) => void
   __vmdeFullPreviewOwnsOutline?: (vditor: unknown) => boolean
+  __vmdeSyncPreviewRender?: boolean
   __vmdeRenderFullPreview?: (
     vditor: unknown,
     value?: string,
@@ -627,6 +628,9 @@ export function installFullPreviewRoute(owner: PreviewVditor): () => void {
       renderFullPreview(owner, maskPreviewSource(source), renderId) !== null
     )
   }
+  const runOrFallback = (): void => {
+    if (showsFullPreview(owner) && !renderNow()) fallbackToVditor(owner)
+  }
   // An immediate render (the toolbar click, a host refresh) starts in a zero-delay task, as the
   // pre-Task-643 route did: the click task ends first, so the shell paints before the whole-document
   // passes run (Task 691). A non-immediate render (a config or theme change re-rendering the visible
@@ -641,10 +645,18 @@ export function installFullPreviewRoute(owner: PreviewVditor): () => void {
     if (!showsFullPreview(owner)) return false
     if (typeof win().__vmdePreviewSnapshot !== 'function') return false
     clearTimeout(debounce)
+    // Initial Readonly Preview open (openInPreview({ syncRender: true })) renders synchronously
+    // during Vditor's after() so the live Preview pane is populated before first paint / overlay
+    // removal. User toolbar clicks keep the Task 691 zero-delay task.
+    if (immediate && win().__vmdeSyncPreviewRender) {
+      debounce = undefined
+      runOrFallback()
+      return true
+    }
     debounce = setTimeout(
       () => {
         debounce = undefined
-        if (showsFullPreview(owner) && !renderNow()) fallbackToVditor(owner)
+        runOrFallback()
       },
       immediate ? 0 : (owner.options.preview.delay ?? 0),
     )

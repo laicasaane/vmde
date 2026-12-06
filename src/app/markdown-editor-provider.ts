@@ -6,7 +6,11 @@ import {
   GIT_CONFLICT_OVERRIDE,
   hasGitConflictMarkers,
 } from '../writeback/git-conflict'
-import { type EditorMode, renderForMode } from '../lute/lute-host'
+import {
+  type EditorMode,
+  type PrerenderMode,
+  renderForMode,
+} from '../lute/lute-host'
 import { isWikiFile } from '../wiki/wiki'
 import {
   buildWebviewHtml,
@@ -41,8 +45,16 @@ import {
 } from '../platform/editor-config'
 import { activePanels, findPanelForUri } from '../platform/active-panels'
 import { EditorSession } from '../session/editor-session'
+import {
+  opensInRememberedPreview,
+  resolveDefaultMode,
+} from '../platform/default-mode'
 import { lastWriteWinsFor } from '../platform/last-write-wins'
-import { KeyVditorOptions, readToolbarCollapsed } from '../platform/state-keys'
+import {
+  KeyVditorOptions,
+  readPreviewOn,
+  readToolbarCollapsed,
+} from '../platform/state-keys'
 
 // Random per-render nonce so only our own <script> tags are allowed to run
 // under the CSP (task 18 §2c) — injected inline scripts (no nonce) cannot.
@@ -197,8 +209,9 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     // Resource-scoped (task 295): a `.vscode/settings.json` in the document's own folder must win
     // over user settings. Reading without the URI silently ignored every folder-level override.
     const cfg = cfgFor(uri)
+    const stateWrites = lastWriteWinsFor(this._context.globalState)
     const savedOpts = sanitizeVditorOptions(
-      lastWriteWinsFor(this._context.globalState).get(KeyVditorOptions),
+      stateWrites.get(KeyVditorOptions),
     ) as { mode?: string } | undefined
     const savedMode: EditorMode =
       savedOpts?.mode === 'wysiwyg'
@@ -206,6 +219,23 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         : savedOpts?.mode === 'sv'
           ? 'sv'
           : 'ir'
+    // Resolve the opening mode with the same precedence as EditorSession.buildInitOptions so the
+    // prerender overlay matches the surface that opens (notably Readonly Preview).
+    const defaultMode = resolveDefaultMode({
+      setting: cfg.get<string>('editor.defaultMode'),
+      byGlob: cfg.get<Record<string, string>>('editor.defaultModeByGlob'),
+      relPath: vscode.workspace.asRelativePath(uri, false),
+    })
+    const openInPreview =
+      defaultMode === 'preview' ||
+      opensInRememberedPreview(defaultMode, readPreviewOn(stateWrites))
+    const prerenderMode: PrerenderMode = openInPreview
+      ? 'preview'
+      : defaultMode === 'ir' ||
+          defaultMode === 'wysiwyg' ||
+          defaultMode === 'sv'
+        ? defaultMode
+        : savedMode
 
     const contentTheme = effectiveContentTheme(uri)
     return buildWebviewHtml({
@@ -268,20 +298,20 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           ? renderForMode(
               this._context.extensionPath,
               content,
-              savedMode,
+              prerenderMode,
               isWikiFile(uri),
               markdownExtensionOptions(uri),
+              cfg.get<boolean>('preview.reflowLineBreaks') === true,
             )
           : undefined,
       // Gate the hljs preload on the FULL document (not the truncated preRenderedHtml) so a code fence
       // below MAX_PRERENDER_CHARS still preloads hljs (task 170 bonus).
       docHasCodeFence: content !== undefined && hasCodeFence(content),
-      savedMode,
+      savedMode: prerenderMode === 'preview' ? savedMode : prerenderMode,
+      openInPreview,
       i18nLang: resolveVditorI18nLang(vscode.env?.language),
       initPayload,
-      toolbarCollapsed: readToolbarCollapsed(
-        lastWriteWinsFor(this._context.globalState),
-      ),
+      toolbarCollapsed: readToolbarCollapsed(stateWrites),
       wikiNavigation: isWikiFile(uri),
     })
   }

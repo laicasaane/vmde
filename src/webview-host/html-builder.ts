@@ -71,6 +71,10 @@ export interface HtmlBuildParams {
   // Task 661: the document is a wiki document (its toolbar carries Go Back and Wiki Pages), so the
   // placeholder switches to the one-row layout at the wiki threshold. Default false.
   wikiNavigation?: boolean
+  // Whether this document opens directly in Readonly Preview (defaultMode === 'preview' or
+  // remembered Preview toggle). Emits the Preview surface structure in the prerender overlay so
+  // first paint matches the live Preview pane without an IR-to-Preview flash.
+  openInPreview?: boolean
 }
 
 export function sanitizeCss(css: string | undefined): string {
@@ -189,6 +193,20 @@ const PLACEHOLDER_ONE_ROW_PX = 35
 const PLACEHOLDER_TWO_ROWS_PX = 60.4
 const ONE_ROW_MIN_WIDTH_PX = { wikiOff: 1151, wikiOn: 1218 } as const
 
+function buildPrerenderIndentScript(
+  sectionIndent: boolean,
+  openInPreview: boolean,
+  savedMode: 'ir' | 'wysiwyg' | 'sv',
+  nonce: string,
+): string {
+  if (!sectionIndent) return ''
+  if (openInPreview) {
+    return `<script nonce="${nonce}">(function(){var p=document.querySelector('#vmde-prerender .vditor-preview > .vditor-reset');if(!p)return;p.setAttribute('data-vmde-indent-root','');var c=p.children,i,e,m,d=0;for(i=0;i<c.length;i++){e=c[i];if(e.tagName==='DIV'&&e.classList.contains('footnotes-defs-div'))continue;m=!e.hasAttribute('data-vmde-raw-heading')&&/^H([1-6])$/.exec(e.tagName);if(m)d=Math.min(+m[1]-1,5);if(d)e.setAttribute('data-vmde-indent',String(d))}})();</script>`
+  }
+  if (savedMode === 'sv') return ''
+  return `<script nonce="${nonce}">(function(){var p=document.querySelector('#vmde-prerender pre.vditor-reset');if(!p)return;p.setAttribute('data-vmde-indent-root','');var b=[],c=p.children,i,k,e,m;for(i=0;i<c.length;i++)if(c[i].hasAttribute('data-block'))b.push(c[i]);var x=[],o=[];for(i=0;i<b.length;i++){if(b[i].getAttribute('data-type')!=='html-block')continue;var q=b[i].querySelector('pre code'),s=q?q.textContent:'',r=/<(\\/?)details\\b[^>]*>/gi;while((m=r.exec(s))){if(!m[1]){o.push(i);continue}var a=o.pop();if(a===undefined||a===i)continue;for(k=a+1;k<i;k++)x[k]=1}}var d=0;for(i=0;i<b.length;i++){e=b[i];var t=e.getAttribute('data-type');if(t==='footnotes-block'||t==='link-ref-defs-block')continue;m=!x[i]&&/^H([1-6])$/.exec(e.tagName);if(m)d=Math.min(+m[1]-1,5);if(d)e.setAttribute('data-vmde-indent',String(d))}})();</script>`
+}
+
 function buildPrerenderOverlay(
   preRenderedHtml: string | undefined,
   theme: 'dark' | 'light',
@@ -199,6 +217,7 @@ function buildPrerenderOverlay(
   nonce: string,
   toUri: (path: string) => string,
   sectionIndent: boolean,
+  openInPreview: boolean,
 ): {
   overlay: string
   themeLink: string
@@ -216,9 +235,15 @@ function buildPrerenderOverlay(
   const spinner =
     '<span id="vmde-prerender-spinner" title="VMDE: rendering…" aria-hidden="true"></span>'
 
+  // Readonly Preview opens directly onto `.vditor-preview > .vditor-reset` under
+  // `.vditor-content[data-vmde-source-pane="hidden"]` so first paint matches live Preview CSS.
+  const contentHtml = openInPreview
+    ? `<div class="vditor-content" data-vmde-source-pane="hidden"><div class="vditor-preview" style="display:block"><div class="vditor-reset">${preRenderedHtml}</div></div></div>`
+    : `<div class="vditor-content"><div class="${innerClass}"><pre class="vditor-reset">${preRenderedHtml}</pre></div></div>`
+
   const overlay = `<div id="vmde-prerender" class="vditor${
     theme === 'dark' ? ' vditor--dark' : ''
-  }" style="height:100%" aria-hidden="true">${toolbar}${spinner}<div class="vditor-content"><div class="${innerClass}"><pre class="vditor-reset">${preRenderedHtml}</pre></div></div></div>`
+  }" style="height:100%" aria-hidden="true">${toolbar}${spinner}${contentHtml}</div>`
 
   const themeLink = `<link id="vditorContentTheme" href="${toUri(
     `media/vditor/dist/css/content-theme/${theme === 'dark' ? 'dark' : 'light'}.css`,
@@ -263,10 +288,12 @@ function buildPrerenderOverlay(
   // pairing reads each html-block's first `pre code` text with a stack (an unmatched tag, or an open
   // and a close in one block, pairs nothing); test/backend/overlay-indent-script.test.ts runs this
   // text on real Lute output and compares it with the live controller, since the two share no source.
-  const indentScript =
-    sectionIndent && savedMode !== 'sv'
-      ? `<script nonce="${nonce}">(function(){var p=document.querySelector('#vmde-prerender pre.vditor-reset');if(!p)return;p.setAttribute('data-vmde-indent-root','');var b=[],c=p.children,i,k,e,m;for(i=0;i<c.length;i++)if(c[i].hasAttribute('data-block'))b.push(c[i]);var x=[],o=[];for(i=0;i<b.length;i++){if(b[i].getAttribute('data-type')!=='html-block')continue;var q=b[i].querySelector('pre code'),s=q?q.textContent:'',r=/<(\\/?)details\\b[^>]*>/gi;while((m=r.exec(s))){if(!m[1]){o.push(i);continue}var a=o.pop();if(a===undefined||a===i)continue;for(k=a+1;k<i;k++)x[k]=1}}var d=0;for(i=0;i<b.length;i++){e=b[i];var t=e.getAttribute('data-type');if(t==='footnotes-block'||t==='link-ref-defs-block')continue;m=!x[i]&&/^H([1-6])$/.exec(e.tagName);if(m)d=Math.min(+m[1]-1,5);if(d)e.setAttribute('data-vmde-indent',String(d))}})();</script>`
-      : ''
+  const indentScript = buildPrerenderIndentScript(
+    sectionIndent,
+    openInPreview,
+    savedMode,
+    nonce,
+  )
 
   return {
     overlay,
@@ -403,6 +430,7 @@ export function buildWebviewHtml(params: HtmlBuildParams): string {
     nonce,
     toUri,
     config.sectionIndent,
+    params.openInPreview === true,
   )
 
   return (

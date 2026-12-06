@@ -785,6 +785,52 @@ describe('installFullPreviewRoute', () => {
       expect(rendered).not.toHaveBeenCalled()
     })
 
+    it('renders synchronously when __vmdeSyncPreviewRender is set for initial Readonly Preview open', () => {
+      const vditor = makeVditor()
+      ;(window as any).__vmdePreviewSnapshot = () => '# Immediate\n'
+      const rendered = vi.fn()
+      ;(window as any).__vmdePreviewRendered = rendered
+      installFullPreviewRoute(vditor)
+      ;(window as any).__vmdeSyncPreviewRender = true
+      try {
+        expect(
+          (window as any).__vmdeRenderFullPreview(vditor, undefined, true),
+        ).toBe(true)
+      } finally {
+        delete (window as any).__vmdeSyncPreviewRender
+      }
+      expect(
+        vditor.preview.previewElement.querySelector('h1')?.textContent,
+      ).toBe('Immediate')
+      expect(rendered).toHaveBeenCalledTimes(1)
+    })
+
+    it('lets Vditor render synchronously when the initial sync render fails', () => {
+      const vditor = makeVditor()
+      vditor.lute = {
+        ...lute,
+        Md2HTML() {
+          throw new Error('boom')
+        },
+        SetSoftBreak2HardBreak: () => undefined,
+      }
+      ;(window as any).__vmdePreviewSnapshot = () => 'text\n'
+      installFullPreviewRoute(vditor)
+      ;(window as any).__vmdeSyncPreviewRender = true
+      try {
+        expect(
+          (window as any).__vmdeRenderFullPreview(vditor, undefined, true),
+        ).toBe(true)
+      } finally {
+        delete (window as any).__vmdeSyncPreviewRender
+      }
+      expect(vditor.preview.render).toHaveBeenCalledWith(
+        vditor,
+        undefined,
+        true,
+      )
+    })
+
     it('lets Vditor render when the one-pass render fails', () => {
       const vditor = makeVditor()
       vditor.lute = {
