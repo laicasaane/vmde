@@ -920,6 +920,29 @@ export function patchPasteInlineCodePreview(code) {
     'codeElement.parentElement?.nextElementSibling?.classList',
   )
 }
+// Task 726 — hand the end of a paste into inline code to `finishInlineCodePaste`
+// (clipboard/paste-inline-code.ts): it widens the code delimiter for a pasted backtick and puts the
+// caret after the pasted text. Vditor counts that offset in the code element but applies it to the
+// parent. `textPlain` ends with the ZWSP Vditor just appended, so the caret goes one before its end.
+// A code block, or a page without the hook, keeps Vditor's own call.
+const PASTE_INLINE_CODE_CARET_ANCHOR =
+  '            setSelectionByPosition(position.start + textPlain.length, position.start + textPlain.length,\n' +
+  '                codeElement.parentElement);'
+export function patchPasteInlineCodeCaret(code) {
+  assertAnchorCount(
+    code,
+    PASTE_INLINE_CODE_CARET_ANCHOR,
+    'patchPasteInlineCodeCaret',
+    'util/fixBrowserBehavior.ts',
+  )
+  return code.replace(
+    PASTE_INLINE_CODE_CARET_ANCHOR,
+    () =>
+      '            if (!(codeElement.parentElement.tagName !== "PRE" &&\n' +
+      '                (window as any).__vmdeFinishInlineCodePaste?.(codeElement, position.start + textPlain.length - 1))) {\n' +
+      `${PASTE_INLINE_CODE_CARET_ANCHOR}\n            }`,
+  )
+}
 // Task 733 / 012-16 V-3a (D-13 design sections 2, 11.3, 12.2 and 13.2): one layout flush per IR code
 // block Enter. Vditor's `fixCodeBlock` Enter branch mutates the live Range (`extractContents`,
 // `insertNode`, `collapse`), writes it with `setSelectionFocus`, and then `IRInput` inserts its `wbr`,
@@ -4678,8 +4701,8 @@ export const VDITOR_TS_PATCHES = [
   },
   {
     // chain every fixBrowserBehavior.ts patch (list-toggle null-deref + callout arrow-nav + the two
-    // paste ones + the inline-code paste null guard, Task 719, + the list-outdent seam, tasks
-    // 428/461/462, + the modified-arrow block-escape guard, Task 580 CP2-14, + the detached IR code block
+    // paste ones + the inline-code paste null guard, Task 719, and caret, Task 726, + the
+    // list-outdent seam, tasks 428/461/462, + the modified-arrow block-escape guard, Task 580 CP2-14, + the detached IR code block
     // Enter, Task 733 / 012-16 V-3a). patchPasteTransform must be able to run before patchPasteUrlAsLink's anchor
     // is read, but they touch different lines, so composition order here is free.
     file: /vditor[/\\]src[/\\]ts[/\\]util[/\\]fixBrowserBehavior\.ts$/,
@@ -4689,9 +4712,11 @@ export const VDITOR_TS_PATCHES = [
           patchFixListOutdent(
             patchPasteTransform(
               patchPasteUrlAsLink(
-                patchPasteInlineCodePreview(
-                  patchIrCodeEnterDetachedRange(
-                    patchCalloutArrowNav(patchListToggle(code)),
+                patchPasteInlineCodeCaret(
+                  patchPasteInlineCodePreview(
+                    patchIrCodeEnterDetachedRange(
+                      patchCalloutArrowNav(patchListToggle(code)),
+                    ),
                   ),
                 ),
               ),

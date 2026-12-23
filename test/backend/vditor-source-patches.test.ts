@@ -19,6 +19,7 @@ import {
   patchWysiwygLinkClick,
   patchWysiwygCodeClickCaret,
   patchListToggle,
+  patchPasteInlineCodeCaret,
   patchPasteInlineCodePreview,
   patchFixListOutdent,
   patchOutlineCurrent,
@@ -632,6 +633,23 @@ describe('patchListToggle (task 56 — null-deref crash fix)', () => {
   it('throws (fails the build loudly) if the anchor is gone — version-bump guard', () => {
     expect(() => patchListToggle('// unrelated source')).toThrow(
       /fixListToggle/,
+    )
+  })
+})
+
+describe('patchPasteInlineCodeCaret (Task 726 — delimiter and caret after an inline-code paste)', () => {
+  it('asks the hook first and keeps the Vditor call as the fallback', () => {
+    const patched = patchPasteInlineCodeCaret(fixBrowserSource)
+    const hook = patched.indexOf('__vmdeFinishInlineCodePaste?.(codeElement')
+    expect(hook).toBeGreaterThan(-1)
+    expect(patched.slice(hook)).toMatch(
+      /setSelectionByPosition\(position\.start \+ textPlain\.length[^;]*codeElement\.parentElement\);\n\s*\}/,
+    )
+  })
+
+  it('fails the build when the anchor drifts', () => {
+    expect(() => patchPasteInlineCodeCaret('// drift')).toThrow(
+      /patchPasteInlineCodeCaret: expected 1 anchor/,
     )
   })
 })

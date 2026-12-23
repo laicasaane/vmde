@@ -496,14 +496,21 @@ describe('restoreCodeSpanPipeForm (Decision Q3)', () => {
     expect(restoreCodeSpanPipeForm('`a\\|b`', '`a|c`')).toBe('`a|c`')
   })
 
-  it('writes a new span with a bare pipe', () => {
-    expect(restoreCodeSpanPipeForm('plain', '`p\\|q`')).toBe('`p|q`')
+  it('keeps the serializer form of a new span (Task 726)', () => {
+    expect(restoreCodeSpanPipeForm('plain', '`p\\|q`')).toBe('`p\\|q`')
     expect(restoreCodeSpanPipeForm('plain', '`p|q`')).toBe('`p|q`')
   })
 
   it('restores the unchanged span and bares the changed one in the same cell', () => {
     expect(restoreCodeSpanPipeForm('`a\\|b` `c\\|d`', '`a|b` `c|e`')).toBe(
       '`a\\|b` `c|e`',
+    )
+  })
+
+  it('goes on with the bare form of the source cell (Task 704 Q3)', () => {
+    expect(restoreCodeSpanPipeForm('`a|b`', '`a\\|b\\|c`')).toBe('`a|b|c`')
+    expect(restoreCodeSpanPipeForm('`a\\|b`', '`a\\|b\\|c`')).toBe(
+      '`a\\|b\\|c`',
     )
   })
 

@@ -83,6 +83,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - After typing, moving a block, applying a callout or wrapping a selection in Details preserves the surrounding Markdown.
 - In Split, Format Table and list renumbering preserve surrounding text after a mode switch. Format Table also works in empty or padded cells.
 - Saving an edit keeps the blank line after YAML front matter, including in documents over 100 KB.
+- Pasting `|` or a backtick into inline code keeps the code in one piece and, in a table, the row's cells.
 - Rewrap and heading changes preserve YAML front matter and its separator. Rewrap Document keeps the caret in place.
 - Select All stays selected in IR. Deleting or typing over a selection in IR or Split removes only the selected text.
 - With no selection, Copy and Cut act on the current line, including in Split’s source pane.

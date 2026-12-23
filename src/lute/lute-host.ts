@@ -30,6 +30,7 @@ import {
   escapeTableCodePipes,
   patchLuteTableCodePipes,
 } from '../shared/table-code-pipes'
+import { patchLuteCodeSpanEdges } from '../shared/code-span-edges'
 import { newWikiLinkPattern, parseWikiPayload } from '../shared/wiki-core'
 import type { MarkdownExtensionOptions } from '../shared/protocol'
 
@@ -232,6 +233,8 @@ function loadLute(extensionFsPath: string): typeof lute {
     // Task 704: same table-cell code-span pipe handling as the webview's Lute (preload.ts), so the
     // prerender overlay and every host reserialize read a `|` inside a code span as part of the span.
     patchLuteTableCodePipes(instance)
+    // Task 726: same padding of backticks at a code span's edge as the webview's Lute.
+    patchLuteCodeSpanEdges(instance)
     lute = instance
     if (cacheFile && (!cachedData || script.cachedDataRejected))
       scheduleLuteCodeCacheWrite(script, cacheFile)

@@ -114,6 +114,9 @@ export const HOST_MODULES = {
       // webview table commands and preload.ts import it directly, host importers (lute-host, doc-sync,
       // editor-session, minimal-diff-writeback) likewise.
       'table-code-pipes',
+      // NEW (task 726) — padding of a backtick at a code span's edge in the DOM Lute reads. Zero
+      // imports; installed by lute-host.ts and the webview's preload.ts.
+      'code-span-edges',
       // NEW (task 733) — table row byte-preserving splice and cell round-trip helpers, moved from
       // markdown/minimal-diff-writeback; the host file imports them back and the webview text model reuses them.
       'table-row-splice',
@@ -410,7 +413,7 @@ export const WEBVIEW_MODULES = {
       'table-wysiwyg-controls', // Task 576 reconciliation — WYSIWYG table row/column control affordances.
     ],
   },
-  clipboard: { module: 'clipboard', dir: 'clipboard', ids: ['clipboard-line', 'paste-transform', 'paste-table', 'image-convert', 'upload-handler', 'upload-name', 'code-copy'] },
+  clipboard: { module: 'clipboard', dir: 'clipboard', ids: ['clipboard-line', 'paste-transform', 'paste-inline-code', 'paste-table', 'image-convert', 'upload-handler', 'upload-name', 'code-copy'] },
   links: {
     module: 'links', dir: 'links',
     ids: [

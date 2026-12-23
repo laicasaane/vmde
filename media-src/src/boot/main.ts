@@ -46,6 +46,7 @@ import { setupToolbarDismiss } from '../chrome/toolbar-dismiss'
 import { installFocusRestore } from '../editing/focus-restore'
 import { installSelectedUrl } from '../links/link-url'
 import { installPasteTransform } from '../clipboard/paste-transform'
+import { installInlineCodePaste } from '../clipboard/paste-inline-code'
 import { innerVditor } from '../util/inner-vditor'
 import { configureDiagramRetheme } from '../diagrams/diagram-retheme'
 import {
@@ -899,6 +900,7 @@ installSelectedUrl(window)
 // as a window hook for the same reason as above — the patched vditor source cannot import from our
 // bundle, and one global keeps the patch itself to a single line. See paste-transform.ts.
 installPasteTransform(window)
+installInlineCodePaste(window)
 
 // Task 38: boot Vditor synchronously from the inlined init payload (host emits `#vmark-init` for
 // non-wiki, non-huge docs) so we don't wait for the serial `ready→init` roundtrip. Set the echo-guard

@@ -359,7 +359,7 @@ const IR_CELL = /<t([dh])\b[^>]*>[\s\S]*?<\/t\1>/g
 // Inline code in the IR DOM: the opening marker precedes the `<code>` that holds the text. Math
 // (`data-type="math-inline"`) and inline-HTML markers use other node types and never match.
 const IR_CODE =
-  /(<span data-type="code"[^>]*><span class="vditor-ir__marker">`+<\/span><code[^>]*>)([\s\S]*?)(<\/code>)/g
+  /(<span data-type="code"[^>]*><span class="vditor-ir__marker">`+ ?<\/span><code[^>]*>)([\s\S]*?)(<\/code>)/g
 
 /**
  * Escape the bare `|` of the inline code spans inside `<td>`/`<th>` of an IR DOM, in the text
@@ -431,7 +431,9 @@ const unescapePipes = (s: string) => s.replace(/\\\|/g, '|')
  * Save-path form of one edited table cell (Q3). `nextCell` is the serializer's cell text, in which
  * every code-span pipe may carry a `\`; `originalCell` is the source cell. A code span whose text
  * is unchanged (compared with `\|` read as `|`) takes its source bytes back, so `|` stays `|` and
- * `\|` stays `\|`. A changed or new span is written with a bare `|`. Spans pair up in document
+ * `\|` stays `\|`. A changed or new span keeps the serializer's form, which is `\|` (Task 726: GitHub
+ * and VS Code's preview split the row at a bare one), unless the source cell already writes bare
+ * pipes in its code; there the author's bare form goes on (Task 704 Q3). Spans pair up in document
  * order; outside code spans nothing changes.
  */
 export function restoreCodeSpanPipeForm(
@@ -444,6 +446,9 @@ export function restoreCodeSpanPipeForm(
     span,
     used: false,
   }))
+  const sourceIsBare = original.some(({ span }) =>
+    /(?<!\\)\|/.test(originalCell.slice(span.innerStart, span.innerEnd)),
+  )
   let out = ''
   let cursor = 0
   for (const span of next) {
@@ -460,8 +465,10 @@ export function restoreCodeSpanPipeForm(
     if (hit) {
       hit.used = true
       out += originalCell.slice(hit.span.start, hit.span.end)
-    } else {
+    } else if (sourceIsBare) {
       out += `${nextCell.slice(span.start, span.innerStart)}${inner}${nextCell.slice(span.innerEnd, span.end)}`
+    } else {
+      out += nextCell.slice(span.start, span.end)
     }
     cursor = span.end
   }

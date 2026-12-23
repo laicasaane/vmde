@@ -599,7 +599,7 @@ describe('minimalDiffWriteback keeps code-span pipe bytes (task 704)', () => {
       expect(written).toBe(edited)
     })
 
-    // Decision Q3: a code span the user changed is written with a bare `|`.
+    // Decision Q3: a changed code span goes on with the bare `|` its source cell uses.
     it('writes a changed code span of the I57 row with bare pipes and keeps its other cells', () => {
       const edited = ORIGINAL.replace(
         CODE_BARE,
@@ -613,7 +613,7 @@ describe('minimalDiffWriteback keeps code-span pipe bytes (task 704)', () => {
       expect(written).toBe(edited)
     })
 
-    it('writes a code span typed into a cell with a bare pipe (Q3)', () => {
+    it('writes a code span typed into a cell with an escaped pipe (Task 726)', () => {
       const original = '| a | b |\n|---|---|\n| x | y |\n'
       const typed = '| a | b |\n|---|---|\n| `p | q` | y |\n'
       const written = minimalDiffWriteback(
@@ -621,7 +621,7 @@ describe('minimalDiffWriteback keeps code-span pipe bytes (task 704)', () => {
         editorOutput(typed),
         hostReserialize,
       )
-      expect(written).toBe(typed)
+      expect(written).toBe(typed.replace('p | q', 'p \\| q'))
     })
   })
 

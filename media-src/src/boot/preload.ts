@@ -8,6 +8,7 @@
 // harnesses cannot drift apart on it.
 import { patchLuteGapRepair } from '../../../src/shared/lute-gap-repair'
 import { patchLuteTableCodePipes } from '../../../src/shared/table-code-pipes'
+import { patchLuteCodeSpanEdges } from '../../../src/shared/code-span-edges'
 import { wrapLiveLineBreakIdentity } from '../editing/live-line-breaks'
 import { wrapHtmlInlineFormattingLute } from '../editing/html-subscript'
 ;(window as any).__vmdePatchLute = (
@@ -17,6 +18,8 @@ import { wrapHtmlInlineFormattingLute } from '../editing/html-subscript'
   // methods. Keeps a `|` inside a table-cell code span in its cell, in the same way as the host
   // Lute (lute-host.ts loadLute).
   patchLuteTableCodePipes(lute as Parameters<typeof patchLuteTableCodePipes>[0])
+  // Task 726: pad a backtick at a code span's edge before Lute reads the editor DOM.
+  patchLuteCodeSpanEdges(lute as Parameters<typeof patchLuteCodeSpanEdges>[0])
   patchLuteGapRepair(lute)
   wrapLiveLineBreakIdentity(
     lute as Parameters<typeof wrapLiveLineBreakIdentity>[0],

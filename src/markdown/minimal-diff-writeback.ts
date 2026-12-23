@@ -337,7 +337,8 @@ export function mergeTableBlock(
       }
       allKept = false
       changed.push(true)
-      // Q3: an unchanged code span keeps its source `|` / `\|`; a changed or new one gets a bare `|`.
+      // An unchanged code span keeps its source `|` / `\|`; a changed or new one gets `\|` unless the
+      // source cell writes bare pipes (Task 704 Q3, Task 726).
       return restoreCodeSpanPipeForm(oCells[c], nCell)
     })
     // Whole rows retain their original bytes. Changed rows replace only proven content spans;
