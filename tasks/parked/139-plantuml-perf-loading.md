@@ -1,6 +1,6 @@
 # Task 139 — PlantUML engine size / first-render latency + loading affordance
 
-> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the parking reason predates the 50 ms rule of 2026-11-10, and the engine version and size changed since the measurement.
+> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the parking reason predates the latency targets (Task 740), and the engine version and size changed since the measurement.
 
 > **Status:** ✅ DONE (loading affordance) + 🅿️ **PARKED** (engine size / first-render latency) —
 > 2026-07-04. Option 1 (the placeholder) shipped after measuring the real cost. The size/latency

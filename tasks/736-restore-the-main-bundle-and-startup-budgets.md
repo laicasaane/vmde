@@ -24,8 +24,8 @@
 
 - [ ] `npm run check:bundle-size` and `npm run check:startup-cost` exit 0, and the release pipeline runs them.
 - [ ] The eager bundle is at least 25% smaller than 1,464 KB.
-- [ ] Evaluation of the eager bundle takes at most 50 ms in the real webview at factor 1, or the measured value and the reason are recorded for an Owner decision.
-- [ ] The first use of each lazy feature completes within 50 ms after its bundle has loaded; a load failure shows an error and leaves the document unchanged.
+- [ ] Evaluation of the eager bundle is measured in the real webview and recorded. It follows the class 3 rule of Task 740: no single main-thread task over 100 ms during open. If the bundle cannot meet that, the measured value and the reason are recorded with a `jev_decide` limit.
+- [ ] The first use of each lazy feature meets its class limit from Task 740 after its bundle has loaded (100 ms for a block-scoped action); a load failure shows an error and leaves the document unchanged.
 - [ ] New bundles are served from the webview origin; the CSP is unchanged.
 - [ ] Focused real-VS-Code specs for the first use of each lazy feature, and `npm run quality` pass.
 

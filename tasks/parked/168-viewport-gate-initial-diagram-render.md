@@ -1,6 +1,6 @@
 # Task 168 — Viewport-gate the INITIAL diagram render on open (IntersectionObserver)
 
-> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the parking reason ("paid once") predates the 50 ms rule of 2026-11-10. The Preview pane and the theme-flip pass already use a viewport gate, which lowers the risk.
+> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the parking reason ("paid once") predates the latency targets (Task 740), which do not accept blocking work for diagrams outside the viewport. The Preview pane and the theme-flip pass already use a viewport gate, which lowers the risk.
 
 **Status:** 🅿️ PARKED (2026-07-03, user decision) — the initial render cost is paid **once**. Task 184's
 persistent diagram render→SVG cache (survives tab close + VS Code restart) serves every *subsequent* open

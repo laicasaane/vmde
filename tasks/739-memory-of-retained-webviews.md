@@ -21,7 +21,7 @@
 ## Acceptance
 
 - [ ] A recorded baseline per tab count.
-- [ ] If a release step is built: the heap of a hidden tab after release is at least 30% below the baseline, and a restored tab accepts the first input within 50 ms.
+- [ ] If a release step is built: the heap of a hidden tab after release is at least 30% below the baseline, and a restored tab accepts the first input within the class 1 limit of Task 740 (50 ms).
 - [ ] If no release step is built: the reason and the numbers are recorded and the task closes as measured.
 - [ ] Vitest for the release and restore logic, and `npm run quality` pass.
 

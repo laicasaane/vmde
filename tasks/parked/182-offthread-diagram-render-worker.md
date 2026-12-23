@@ -1,6 +1,6 @@
 # Task: Off-thread diagram render (Web Worker) for responsive editing — d2 first
 
-> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the parking reason predates the 50 ms rule of 2026-11-10. Correction: the CSP does not allow `blob:` workers (`worker-src` has no `blob:` in `src/webview-host/html-builder.ts`), so a worker design needs an Owner decision.
+> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the parking reason predates the latency targets (Task 740). Correction: the CSP does not allow `blob:` workers (`worker-src` has no `blob:` in `src/webview-host/html-builder.ts`), so a worker design needs an Owner decision.
 
 > **Status:** 🅿️ PARKED (2026-07-05, user decision) — spiked + de-risked but NOT worth building now.
 > Kept for a cold resume if a heavy-d2/graphviz workflow ever proves painful.

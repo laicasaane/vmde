@@ -16,7 +16,7 @@
 
 1. Measure each of the three renderers under a CSP without `'unsafe-eval'`: what fails and where.
 2. Evaluate two routes: strict-parse or interpreter modes of the libraries, and rendering those three engines in a sandboxed frame with its own CSP.
-3. Report bundle size, latency (against the 50 ms rule) and the security gain and cost of each route.
+3. Report bundle size, latency (against the targets in Task 740) and the security gain and cost of each route.
 
 ## Acceptance
 

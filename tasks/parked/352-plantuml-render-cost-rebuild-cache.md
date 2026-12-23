@@ -1,6 +1,6 @@
 # Task 352 — PlantUML C4 render cost (~2 s): rebuild + preprocess-cache — investigated, DECLINED (pickup-ready)
 
-> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the decline predates the 50 ms rule of 2026-11-10, and the vendored engine is now v1.2026.7. Jev judgment was split (remove 0.74, keep 0.26); kept because it holds the pickup recipe.
+> **Review note 2026-12-23 (backlog review):** To be re-evaluated by Task 738: the decline predates the latency targets (Task 740; they accept the one-time render of a visible diagram, so this one may stay declined), and the vendored engine is now v1.2026.7. Jev judgment was split (remove 0.74, keep 0.26); kept because it holds the pickup recipe.
 
 > **Status:** 🅿️ **PARKED / DECLINED** (2026-07-04). The ~2 s per offline C4 render was investigated to a
 > conclusion. Root cause is confirmed and the only removing lever (a TeaVM rebuild with a preprocessor
