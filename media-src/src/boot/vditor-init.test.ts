@@ -25,6 +25,9 @@ const h = vi.hoisted(() => ({
   removePrerenderOverlay: vi.fn(),
   runFinishInit: vi.fn(),
   streamRenderSV: vi.fn(),
+  // Task 735: the sliced open's builder and its budgeted finish-init.
+  sliceRender: vi.fn(),
+  runFinishInitSliced: vi.fn(async (..._args: unknown[]) => true),
 }))
 vi.mock('./toolbar-flow-install', () => ({
   installToolbarFlow: h.installToolbarFlow,
@@ -80,7 +83,16 @@ vi.mock('../links/wiki-serialize', () => ({
   setKnownPagesRef: vi.fn(),
 }))
 vi.mock('../bridge/edit-sync', () => ({ createEditSync: vi.fn() }))
-vi.mock('./finish-init', () => ({ runFinishInit: h.runFinishInit }))
+vi.mock('./finish-init', () => ({
+  runFinishInit: h.runFinishInit,
+  runFinishInitSliced: h.runFinishInitSliced,
+}))
+vi.mock('../diagrams/sliced-render', () => ({
+  sliceRender: h.sliceRender,
+  SliceBuildError: class SliceBuildError extends Error {},
+  macrotaskYield: () => Promise.resolve(),
+  SLICE_BUDGET_MS: 40,
+}))
 vi.mock('../chrome/prerender-overlay', () => ({
   bridgePrepaintScroll: vi.fn(),
   removePrerenderOverlay: h.removePrerenderOverlay,
@@ -123,6 +135,7 @@ import {
   streamModeDecision,
 } from './vditor-init'
 import { sessionState } from './editor-session-state'
+import { acquireBuildLock, buildLocked } from './build-gate'
 import { recordRewrapDocumentHistory } from '../editing/rewrap-command'
 import { createEditSync } from '../bridge/edit-sync'
 
@@ -613,5 +626,136 @@ describe('initVditor host-write requests with a frozen api object (Task 733)', (
     // A re-init keeps the one wrapper rather than wrapping it again.
     initVditor({ content: '# a', theme: 'dark', options: {} } as never)
     expect(window.vscode).toBe(wrapper)
+  })
+})
+
+// Task 735 — an IR or WYSIWYG document above one slice unit is constructed empty and built in slices
+// from after(), under the build lock, with the overlay up until every phase is done.
+describe('initVditor sliced open (task 735)', () => {
+  const MEDIUM = 'paragraph\n\n'.repeat(1_200)
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  function init(options: Record<string, unknown>, content = MEDIUM) {
+    initVditor({ content, theme: 'dark', options } as never)
+    const created = h.created[h.created.length - 1]
+    const ir = document.createElement('pre')
+    const wysiwyg = document.createElement('pre')
+    ;(window as any).vditor = Object.assign(created, {
+      setValue: vi.fn(),
+      vditor: { ir: { element: ir }, wysiwyg: { element: wysiwyg }, sv: {} },
+    })
+    created.options.after()
+    return { created, ir, wysiwyg }
+  }
+
+  beforeEach(() => {
+    h.created.length = 0
+    h.sliceRender.mockReset()
+    h.runFinishInit.mockClear()
+    h.runFinishInitSliced.mockClear()
+    h.removePrerenderOverlay.mockClear()
+    h.installToolbarFlow.mockClear()
+    sessionState.streaming = false
+    sessionState.deferredEditView = null
+    ;(window as any).vditor = undefined
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    acquireBuildLock(null).abandon()
+  })
+
+  it('constructs empty, keeps the overlay and the lock through the build, then releases', async () => {
+    let finishBuild: (() => void) | undefined
+    h.sliceRender.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishBuild = () =>
+            resolve({
+              status: 'complete',
+              plan: 'sliced',
+              metrics: { units: 3, tasks: 2, maxTaskMs: 5, totalMs: 9 },
+            })
+        }),
+    )
+    const { created, ir } = init({})
+    expect(created.options.value).toBe('')
+    expect(h.installToolbarFlow).toHaveBeenCalledTimes(1)
+    expect(h.sliceRender.mock.calls[0][1]).toBe('ir')
+    expect(h.sliceRender.mock.calls[0][2]).toBe(MEDIUM)
+    expect(buildLocked()).toBe(true)
+    expect(sessionState.streaming).toBe(true)
+    expect(ir.classList.contains('vmde-streaming')).toBe(true)
+    expect(h.removePrerenderOverlay).not.toHaveBeenCalled()
+    expect(h.runFinishInit).not.toHaveBeenCalled()
+    finishBuild?.()
+    await settle()
+    expect(h.runFinishInitSliced).toHaveBeenCalledTimes(1)
+    expect(h.runFinishInitSliced.mock.calls[0][1]).toMatchObject({
+      holdReady: true,
+    })
+    expect(h.removePrerenderOverlay).toHaveBeenCalled()
+    expect(buildLocked()).toBe(false)
+    expect(sessionState.streaming).toBe(false)
+    expect(ir.classList.contains('vmde-streaming')).toBe(false)
+    expect((window as any).__vmdeOpenMetrics).toMatchObject({
+      slicePlan: 'sliced',
+      sliceUnits: 3,
+      surface: 'ir',
+    })
+  })
+
+  it('builds the WYSIWYG surface when WYSIWYG is the open mode, and never slices Source', () => {
+    h.sliceRender.mockReturnValue(new Promise(() => undefined))
+    init({ mode: 'wysiwyg' })
+    expect(h.sliceRender.mock.calls[0][1]).toBe('wysiwyg')
+    acquireBuildLock(null).abandon()
+    h.sliceRender.mockClear()
+    const { created } = init({ mode: 'sv' })
+    expect(h.sliceRender).not.toHaveBeenCalled()
+    expect(created.options.value).toBe(MEDIUM)
+  })
+
+  it('keeps a small document on the constructor render', () => {
+    const { created } = init({}, '# small')
+    expect(created.options.value).toBe('# small')
+    expect(h.sliceRender).not.toHaveBeenCalled()
+    expect(h.runFinishInit).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the whole setValue when the build refuses, then finishes the open', async () => {
+    h.sliceRender.mockRejectedValue(new Error('refused'))
+    const { created } = init({})
+    await settle()
+    expect((created as any).setValue).toHaveBeenCalledWith(MEDIUM)
+    expect(h.runFinishInitSliced).toHaveBeenCalledTimes(1)
+    expect(buildLocked()).toBe(false)
+  })
+
+  it('a re-init during the build abandons it: the old build neither finishes nor keeps the lock', async () => {
+    let finishBuild: (() => void) | undefined
+    h.sliceRender.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishBuild = () =>
+            resolve({ status: 'complete', plan: 'sliced', metrics: {} })
+        }),
+    )
+    init({})
+    expect(buildLocked()).toBe(true)
+    init({}, '# small')
+    expect(buildLocked()).toBe(false)
+    expect(sessionState.streaming).toBe(false)
+    finishBuild?.()
+    await settle()
+    expect(h.runFinishInitSliced).not.toHaveBeenCalled()
+  })
+
+  it('the 8 s overlay failsafe leaves the overlay up while the build holds the editor', () => {
+    vi.useFakeTimers()
+    h.sliceRender.mockReturnValue(new Promise(() => undefined))
+    init({})
+    vi.advanceTimersByTime(8_000)
+    expect(h.removePrerenderOverlay).not.toHaveBeenCalled()
   })
 })

@@ -19,8 +19,8 @@ const OBSERVER_OF_THE_MODEL = 'bridge/unit-dom.ts'
 const FROZEN: ReadonlyArray<readonly [string, number, string]> = [
   [
     'bridge/edit-sync.ts',
-    2,
-    'IR seed observers: cancel the incremental seed on a content mutation and watch the edit surface.',
+    3,
+    'IR seed observers: cancel the incremental seed on a content mutation and watch the edit surface. Task 735: the surface-text proof, which also covers WYSIWYG (no unit feed there) and disconnects at the first content mutation.',
   ],
   [
     'bridge/unit-dom.ts',
@@ -277,9 +277,9 @@ describe('observer freeze-list', () => {
     )
   }
 
-  it('lists 48 files and 54 sites, each with a reason', () => {
+  it('lists 48 files and 55 sites, each with a reason', () => {
     expect(FROZEN).toHaveLength(48)
-    expect(FROZEN.reduce((sum, [, count]) => sum + count, 0)).toBe(54)
+    expect(FROZEN.reduce((sum, [, count]) => sum + count, 0)).toBe(55)
     expect(FROZEN.every(([, , reason]) => reason.trim().length > 0)).toBe(true)
   })
 

@@ -234,6 +234,27 @@ function boot() {
   return { post }
 }
 
+const routerDeps = {
+  applyBodyOptions: h.applyBodyOptions,
+  applyPreviewReflowSetting: h.applyPreviewReflowSetting,
+  effectivePreviewReflow: h.effectivePreviewReflow,
+  swapStyle: h.swapStyle,
+  initOnlyChanged: h.initOnlyChanged,
+  sessionState,
+  initVditor: h.initVditor,
+  renderCacheThemeKey: h.renderCacheThemeKey,
+  runRewrap: h.runRewrap,
+  runFormatTable: h.runFormatTable,
+  shiftHeadingLevel: h.shiftHeadingLevel,
+  prepareRewrapDocument: h.prepareRewrapDocument,
+  runRewrapDocument: h.runRewrapDocument,
+  runOutlineSectionMove: h.runOutlineSectionMove,
+  prepareOutlineSectionMove: h.prepareOutlineSectionMove,
+  finishOutlineSectionMove: h.finishOutlineSectionMove,
+  applyAutoWrapConfig: h.applyAutoWrapConfig,
+  cancelAutoWrap: h.cancelAutoWrap,
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   sessionState.lastInitMsg = null
@@ -247,26 +268,7 @@ beforeEach(() => {
   // Task 460 phase 3: message-router reads these off injected deps, not direct imports — wire
   // the same h.* mocks + the real sessionState object in before every test (mirrors what
   // main.ts's composition root does at real startup).
-  configureMessageRouter({
-    applyBodyOptions: h.applyBodyOptions,
-    applyPreviewReflowSetting: h.applyPreviewReflowSetting,
-    effectivePreviewReflow: h.effectivePreviewReflow,
-    swapStyle: h.swapStyle,
-    initOnlyChanged: h.initOnlyChanged,
-    sessionState,
-    initVditor: h.initVditor,
-    renderCacheThemeKey: h.renderCacheThemeKey,
-    runRewrap: h.runRewrap,
-    runFormatTable: h.runFormatTable,
-    shiftHeadingLevel: h.shiftHeadingLevel,
-    prepareRewrapDocument: h.prepareRewrapDocument,
-    runRewrapDocument: h.runRewrapDocument,
-    runOutlineSectionMove: h.runOutlineSectionMove,
-    prepareOutlineSectionMove: h.prepareOutlineSectionMove,
-    finishOutlineSectionMove: h.finishOutlineSectionMove,
-    applyAutoWrapConfig: h.applyAutoWrapConfig,
-    cancelAutoWrap: h.cancelAutoWrap,
-  })
+  configureMessageRouter(routerDeps)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -1344,6 +1346,74 @@ describe('handleUpdate — external update (non-init)', () => {
     expect(takeRewrapDocumentHistorySync(inner as any, renderedAfter)).toBe(
       rawAfter,
     )
+  })
+
+  it('hands a large update to the sliced render and compares with the known text (Task 735)', () => {
+    const getValue = vi.fn(() => 'SERIALIZED')
+    const setValue = vi.fn()
+    ;(window as any).vditor = { getValue, setValue }
+    let known = 'KNOWN'
+    const reseed = vi.fn()
+    sessionState.editSync = {
+      flushHistoryInput: vi.fn(),
+      knownSurfaceText: () => known,
+      reseed,
+      reportDocMode: vi.fn(),
+    } as any
+    const slices = vi.fn((_update: { rendered: () => void }) => true)
+    configureMessageRouter({
+      ...routerDeps,
+      slicesHostUpdate: () => true,
+      renderHostUpdateInSlices: slices,
+    })
+    handleUpdate({ command: 'update', content: 'KNOWN' } as any)
+    expect(slices).not.toHaveBeenCalled()
+    known = 'OTHER'
+    handleUpdate({
+      command: 'update',
+      content: 'NEW',
+      raw: 'NEW RAW',
+      epoch: 4,
+    } as any)
+    expect(getValue).not.toHaveBeenCalled()
+    expect(setValue).not.toHaveBeenCalled()
+    expect(slices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'NEW',
+        hostText: 'NEW RAW',
+        epoch: 4,
+      }),
+    )
+    // The caches move to the new text only once the surface holds it.
+    expect(reseed).not.toHaveBeenCalled()
+    slices.mock.calls[0][0].rendered()
+    expect(reseed).toHaveBeenCalledWith(undefined, 'NEW')
+  })
+
+  it('refuses commands and history, and keeps uploads, while a surface is built (Task 735)', () => {
+    const target = new EventTarget() as unknown as Window
+    installMessageRouter(target)
+    const dispatch = (data: unknown) =>
+      target.dispatchEvent(
+        new MessageEvent('message', { data, origin: 'vscode-webview://test' }),
+      )
+    const insertValue = vi.fn()
+    ;(window as any).vditor = { insertValue }
+    sessionState.surfaceBuilding = true
+    try {
+      dispatch({ command: 'format-table' })
+      const upload = { command: 'uploaded', files: ['a.png'] }
+      dispatch(upload)
+      expect(h.runFormatTable).not.toHaveBeenCalled()
+      expect(insertValue).not.toHaveBeenCalled()
+      expect(sessionState.deferredHostWrites).toEqual([upload])
+      sessionState.surfaceBuilding = false
+      dispatch(upload)
+      expect(insertValue).toHaveBeenCalledOnce()
+    } finally {
+      sessionState.surfaceBuilding = false
+      sessionState.deferredHostWrites.length = 0
+    }
   })
 
   it('a no-op update (content already matches) touches nothing', () => {

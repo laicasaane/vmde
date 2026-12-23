@@ -80,3 +80,12 @@ export function innerVditor(): InnerVditor | null {
     null
   )
 }
+
+/** False while the surface takes no edits: Vditor's `disabled()`, a large-file stream, or a sliced build
+ *  (Task 735), which marks the root by class only because `contenteditable` restyles every descendant. */
+export function isWritableRoot(root: Element): boolean {
+  return (
+    root.getAttribute('contenteditable') !== 'false' &&
+    !root.classList.contains('vmde-streaming')
+  )
+}

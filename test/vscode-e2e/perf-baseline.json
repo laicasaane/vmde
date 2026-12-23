@@ -51,16 +51,12 @@
     "insert row below / table action": {},
     "document / save": {},
     "IR to WYSIWYG / mode switch": {
-      "fullGetValue": 1,
-      "luteDocument": 2,
       "rootClone": 1,
-      "rootInnerHtmlRead": 3
+      "rootInnerHtmlRead": 1
     },
     "WYSIWYG to IR / mode switch": {
-      "fullGetValue": 1,
-      "luteDocument": 3,
       "rootClone": 1,
-      "rootInnerHtmlRead": 3
+      "rootInnerHtmlRead": 1
     }
   },
   "profiles": {
@@ -70,19 +66,7 @@
           "row": "document / open",
           "metric": "longTaskMaxMs",
           "task": "735",
-          "reason": "the whole document is rendered in one task"
-        },
-        {
-          "row": "IR to WYSIWYG / mode switch",
-          "metric": "longTaskMaxMs",
-          "task": "735",
-          "reason": "the whole document is rendered in one task"
-        },
-        {
-          "row": "WYSIWYG to IR / mode switch",
-          "metric": "longTaskMaxMs",
-          "task": "735",
-          "reason": "the whole document is rendered in one task"
+          "reason": "evaluating the Lute script is one task in a window that has not cached its code; the render itself is sliced"
         },
         {
           "row": "document / select all and copy",
@@ -410,8 +394,8 @@
         },
         "document / open": {
           "longTaskMaxMs": {
-            "median": 589,
-            "spread": 104
+            "median": 284,
+            "spread": 155
           },
           "totalMs": {
             "median": 1850,
@@ -480,22 +464,22 @@
         },
         "IR to WYSIWYG / mode switch": {
           "longTaskMaxMs": {
-            "median": 345,
-            "spread": 46
+            "median": 0,
+            "spread": 0
           },
           "totalMs": {
-            "median": 613,
-            "spread": 72
+            "median": 355,
+            "spread": 126
           }
         },
         "WYSIWYG to IR / mode switch": {
           "longTaskMaxMs": {
-            "median": 383,
-            "spread": 66
+            "median": 0,
+            "spread": 0
           },
           "totalMs": {
-            "median": 613,
-            "spread": 58
+            "median": 471,
+            "spread": 53
           }
         }
       }

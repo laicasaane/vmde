@@ -25,7 +25,7 @@ import {
   repairIrBlocks,
   repairWysiwygBlocks,
 } from '../shared/lute-block-repair'
-import { repairWysiwygDom, restoreCellGaps } from '../shared/lute-gap-repair'
+import { dropInsertedCodeGaps } from '../shared/lute-gap-repair'
 import {
   escapeTableCodePipes,
   patchLuteTableCodePipes,
@@ -309,15 +309,10 @@ function canonicalIrMarkdown(
 ): string {
   setMarkdownExtensions(instance, markdownExtensions)
   // Normalize table-cell math/code pipes (#1904) first so this models exactly what the editor is
-  // fed, then apply the same cell/block repairs as the live IR surface before serializing.
+  // fed, then apply the same block repairs as the live IR surface before serializing.
   const src = escapeTableCodePipes(md)
   return instance.VditorIRDOM2Md(
-    repairIrBlocks(
-      restoreCellGaps(instance.Md2VditorIRDOM(src), () =>
-        instance.Md2HTML(src),
-      ),
-      () => src,
-    ),
+    repairIrBlocks(instance.Md2VditorIRDOM(src), () => src),
   )
 }
 
@@ -400,9 +395,8 @@ export function renderForMode(
   // the live editor (which is fed the same normalized markdown).
   const md = escapeTableCodePipes(prerenderPrefix(markdown))
   try {
-    // Task 370: both renders rewrite whitespace around inline elements (WYSIWYG invents a space in
-    // front of glued inline code, IR drops one inside a table cell) and the live editor repairs
-    // both — so the overlay must too, or the text shifts sideways at the swap. Oracle over `md`,
+    // Task 370: the WYSIWYG render invents a space in front of glued inline code and the live editor
+    // takes it back out — so the overlay must too, or the text shifts sideways at the swap. Oracle over `md`,
     // the same (possibly truncated) slice we rendered, not the full document: fed anything else the
     // counts wouldn't line up and the repair would bail out.
     const warm = lute as NonNullable<typeof lute>
@@ -418,14 +412,11 @@ export function renderForMode(
       }
     } else if (mode === 'wysiwyg') {
       html = repairWysiwygBlocks(
-        repairWysiwygDom(warm.Md2VditorDOM(md), () => warm.Md2HTML(md)),
+        dropInsertedCodeGaps(warm.Md2VditorDOM(md), () => warm.Md2HTML(md)),
         () => md,
       )
     } else {
-      html = repairIrBlocks(
-        restoreCellGaps(warm.Md2VditorIRDOM(md), () => warm.Md2HTML(md)),
-        () => md,
-      )
+      html = repairIrBlocks(warm.Md2VditorIRDOM(md), () => md)
     }
     // The host Lute has no wiki custom renderer, so [[links]] come back as literal
     // text. For a wiki file, rewrite them to the same chip spans the live editor

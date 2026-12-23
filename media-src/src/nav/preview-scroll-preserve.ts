@@ -480,6 +480,31 @@ function onEnterEditMode(
   )
 }
 
+/**
+ * Task 735: the sliced switch's own scroll transfer. Its commit applies the mode tasks after the click,
+ * so the click's microtask-plus-frame transfer below finds the old mode and does nothing (or is stale by
+ * then: this takes a newer request). Called in the commit task before `setEditMode`, it anchors on the
+ * old surface as it is now (the user may have scrolled during the build); the returned function, called
+ * right after `setEditMode` and before the paint, writes the mapped scroll and starts the pin. Null when
+ * the transfer does not apply (the same rules as the click's).
+ */
+export function captureEditScrollTransfer(
+  targetMode: 'ir' | 'wysiwyg',
+): (() => void) | null {
+  const mode = vd()?.getCurrentMode?.()
+  if (
+    (mode !== 'ir' && mode !== 'wysiwyg') ||
+    mode === targetMode ||
+    previewEl()?.style.display === 'block'
+  )
+    return null
+  const source = editReset()
+  if (!source) return null
+  const anchor = snapshot(findScroller(source), source)
+  const request = ++editModeRequest
+  return () => onEnterEditMode(anchor, targetMode, request)
+}
+
 export function setupPreviewScrollPreserve() {
   if (installed) return
   installed = true

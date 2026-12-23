@@ -108,6 +108,7 @@ vi.mock('../editing/table-wysiwyg-controls', () => ({
 vi.mock('../chrome/toolbar-actions', () => ({
   handleToolbarClick: vi.fn(),
   reportEditorMode: vi.fn(),
+  persistAndReportMode: vi.fn(),
 }))
 vi.mock('../util/utils', () => ({ fixPanelHover: vi.fn() }))
 vi.mock('../chrome/toolbar-scroll-guard', () => ({
@@ -197,8 +198,9 @@ vi.mock('../editing/edit-activity', () => ({
 // test happens to run first, where it hit the 5 s test timeout and leaked a late call into the
 // following tests. A static import cannot be used: the vi.mock factories above read top-level mocks.
 let runFinishInit: typeof import('./finish-init').runFinishInit
+let runFinishInitSliced: typeof import('./finish-init').runFinishInitSliced
 beforeAll(async () => {
-  ;({ runFinishInit } = await import('./finish-init'))
+  ;({ runFinishInit, runFinishInitSliced } = await import('./finish-init'))
 }, 60_000)
 
 beforeEach(() => {
@@ -234,6 +236,61 @@ beforeEach(() => {
       vscode: { postMessage: ReturnType<typeof vi.fn> }
     }
   ).vscode = { postMessage: vi.fn() }
+})
+
+// Task 735: the sliced open drains the same installers across tasks and marks readiness itself.
+it('runs the same installers in checkpoints for the sliced open, and holds the readiness mark', async () => {
+  markEditorReady.mockClear()
+  const checkpoints: string[] = []
+  const observers = new Disposables()
+  const done = await runFinishInitSliced(
+    { content: 'x\n', options: {} } as Parameters<typeof runFinishInit>[0],
+    {
+      holdReady: true,
+      observers,
+      cdn: 'test',
+      reportDocMode: vi.fn(),
+      snapshotExactMarkdown: vi.fn(() => ''),
+      snapshotPair: vi.fn(() => ({ exact: '', rendered: '' })),
+      snapshotRevision: () => ({}),
+      setApplying: vi.fn(),
+      postExact: vi.fn(),
+    },
+    async () => {
+      checkpoints.push(
+        installToolbarFlow.mock.calls.length > 0 ? 'after-flow' : 'before-flow',
+      )
+      return true
+    },
+  )
+  expect(done).toBe(true)
+  expect(checkpoints.length).toBeGreaterThanOrEqual(10)
+  expect(checkpoints).toContain('before-flow')
+  expect(checkpoints).toContain('after-flow')
+  expect(installDiagramRuntime).toHaveBeenCalledOnce()
+  expect(markEditorReady).not.toHaveBeenCalled()
+  observers.disposeAll()
+})
+
+it('stops the sliced installers when the open is superseded', async () => {
+  const observers = new Disposables()
+  const done = await runFinishInitSliced(
+    { content: '', options: {} } as Parameters<typeof runFinishInit>[0],
+    {
+      observers,
+      cdn: 'test',
+      reportDocMode: vi.fn(),
+      snapshotExactMarkdown: vi.fn(() => ''),
+      snapshotPair: vi.fn(() => ({ exact: '', rendered: '' })),
+      snapshotRevision: () => ({}),
+      setApplying: vi.fn(),
+      postExact: vi.fn(),
+    },
+    async () => false,
+  )
+  expect(done).toBe(false)
+  expect(installDiagramRuntime).not.toHaveBeenCalled()
+  observers.disposeAll()
 })
 
 it('delegates the diagram lifecycle to the phased runtime installer', async () => {
@@ -1092,6 +1149,37 @@ describe('036 core C2 flush before setEditMode', () => {
       expect(window.__vmdeBeforeEditMode).toBeUndefined()
     } finally {
       sessionState.modelSession = previousSession
+    }
+  })
+})
+
+// Task 735: the notice, then the mode report and persistence, run in the task after a user switch's
+// commit (editing/switch-events.ts), whichever path committed it; a programmatic switch reports nothing.
+describe('mode-switch notice at the commit (Task 735)', () => {
+  it('notifies edit-sync, then persists and reports, one task after a user commit', async () => {
+    const { installModeSwitchNotice } = await import('./finish-init')
+    const { emitSwitchCommitted } = await import('../editing/switch-events')
+    const { persistAndReportMode } = await import('../chrome/toolbar-actions')
+    const previousSync = sessionState.editSync
+    const calls: string[] = []
+    sessionState.editSync = {
+      noteModeSwitch: () => calls.push('notice'),
+    } as never
+    vi.mocked(persistAndReportMode).mockImplementation(() => {
+      calls.push('report')
+    })
+    const uninstall = installModeSwitchNotice()
+    try {
+      emitSwitchCommitted({ mode: 'wysiwyg', user: false })
+      vi.advanceTimersByTime(0)
+      expect(calls).toEqual([])
+      emitSwitchCommitted({ mode: 'wysiwyg', user: true })
+      expect(calls).toEqual([])
+      vi.advanceTimersByTime(0)
+      expect(calls).toEqual(['notice', 'report'])
+    } finally {
+      uninstall()
+      sessionState.editSync = previousSync
     }
   })
 })

@@ -3851,3 +3851,26 @@ pre.vditor-yml-front-matter[data-vmde-front-matter="table"] {
   > pre.vditor-wysiwyg__preview {
   overflow-x: auto;
 }
+
+/* Task 735: the sliced IR <-> WYSIWYG switch (boot/sliced-switch.ts) lays the new surface out while
+   the old one stays visible. Vditor hides the new wrapper with an inline `display: none` until its
+   `setEditMode` runs at the commit, so the build class overrides that with `!important`. The old
+   wrapper keeps its own width and a negative margin of that width toward the new one (inline, set by
+   the switch), so both take the same box in the `.vditor-content` flex row and neither changes size at the commit; it is drawn
+   over the new one with an opaque background. Only the cover hides the new surface: an inherited
+   property (`visibility`, `pointer-events`, a custom property) on it restyled every descendant at the reveal (268 ms at
+   factor 4, 1,229 ms at factor 16, switch design section 9). At the commit the old wrapper goes
+   behind and stays laid out despite Vditor's inline `display: none`; the next task drops these
+   classes, which hides it. */
+.vditor-content > .vmde-switch-new {
+  display: block !important;
+  background-color: var(--vmde-page-bg, Canvas);
+}
+.vditor-content > .vmde-switch-old {
+  z-index: 1;
+  background-color: var(--vmde-page-bg, Canvas);
+}
+.vditor-content > .vmde-switch-old.vmde-switch-behind {
+  display: block !important;
+  z-index: -1;
+}

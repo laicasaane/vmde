@@ -6,7 +6,10 @@
 // (the observer registry) stays local to this module.
 import type { InitPayload } from './init-payload'
 import type { VsCodeApi } from '../../../src/shared/protocol'
-import { configureE2EReadiness } from '../testing/e2e-readiness'
+import {
+  configureE2EReadiness,
+  markEditorReady,
+} from '../testing/e2e-readiness'
 import Vditor from 'vditor/src/index'
 import { d2ConfigFromOptions, setD2Config } from '../diagram-kit/d2-config'
 import { buildVditorOptions, codeHljsStyle } from './vditor-options'
@@ -29,7 +32,13 @@ import { patchLuteSerialize, setKnownPagesRef } from '../links/wiki-serialize'
 import { Disposables } from '../util/disposables'
 import { innerVditor } from '../util/inner-vditor'
 import { applyUndoRedoKeys } from '../editing/undo-redo-keys'
-import { provideSourceUnitFeed, unitModeOf } from '../util/unit-changes'
+import {
+  provideSourceUnitFeed,
+  spreadWholeUnitChanges,
+  unitModeOf,
+} from '../util/unit-changes'
+import { holdMutationRecords } from '../util/wrap-hint-mark'
+import { disarmAfterRenderUndoEntry } from '../editing/undo-boundaries'
 import { createEditSync } from '../bridge/edit-sync'
 import { createModelSession, type ModelSession } from '../bridge/model-session'
 import { createSourceUnitFeed } from '../bridge/unit-feed'
@@ -41,7 +50,7 @@ import {
   confirmExactHistory,
   evictExactHistory,
 } from '../editing/rewrap-command'
-import { runFinishInit } from './finish-init'
+import { runFinishInit, runFinishInitSliced } from './finish-init'
 import { installSourcePaneState } from '../chrome/source-pane-state'
 import { installToolbarFlow } from './toolbar-flow-install'
 import { openInPreview, previewShowing } from '../chrome/open-preview'
@@ -57,6 +66,11 @@ import {
   streamRenderSV,
   STREAM_MIN_CHARS,
 } from '../diagrams/stream-render'
+import {
+  macrotaskYield,
+  SLICE_BUDGET_MS,
+  type SliceMode,
+} from '../diagrams/sliced-render'
 import { setRenderCacheConfig } from '../diagrams/render-cache-client'
 import {
   applyMermaidTheme,
@@ -81,10 +95,22 @@ import { setPersistModeOverride } from '../chrome/toolbar-actions'
 import { sessionState } from './editor-session-state'
 import {
   beginDeferredEditView,
+  buildSlicedSurface,
+  type SlicedSurface,
   editViewReconstructing,
   ensureEditView,
+  replayDeferredHostUpdate,
+  resetHistory,
   shouldOpenPreviewFirst,
+  shouldSlice,
+  sliceModeOf,
 } from './deferred-edit-view'
+import {
+  abandonBuildLock,
+  acquireBuildLock,
+  type BuildLock,
+  buildLocked,
+} from './build-gate'
 import { recordAfterPaint, recordOpenMetrics } from '../util/open-metrics'
 import { reportError } from '../util/webview-log'
 import {
@@ -108,6 +134,179 @@ const CONTENT_VIS_MIN_CHARS = 100_000
 // module-global pairs. Stable singleton across re-inits (the set() calls re-key it).
 // Local to this module — nothing outside the init lifecycle touches it.
 const observers = new Disposables()
+
+// Task 735: the sliced open in flight, if any. A new init abandons it (its lock and its build stop at
+// their next yield), so a superseded build can neither keep the editor locked nor touch the new one.
+let slicedOpen: { generation: number; lock: BuildLock } | null = null
+let openGeneration = 0
+
+function cancelSlicedOpen(): void {
+  // Also the lock of a deferred Preview build (deferred-edit-view.ts), which stops at its next yield.
+  abandonBuildLock()
+  if (!slicedOpen) return
+  slicedOpen = null
+  removeStreamSpinner()
+}
+
+/** A checkpoint for runFinishInitSliced: ends the task once the budget is spent. */
+function budgetedYield(isCurrent: () => boolean): () => Promise<boolean> {
+  let taskStart = performance.now()
+  return async () => {
+    if (performance.now() - taskStart >= SLICE_BUDGET_MS) {
+      await macrotaskYield()
+      taskStart = performance.now()
+    }
+    return isCurrent()
+  }
+}
+
+/** One macrotask, then whether the open is still current. */
+async function nextTask(isCurrent: () => boolean): Promise<boolean> {
+  await macrotaskYield()
+  return isCurrent()
+}
+
+interface SlicedOpen {
+  msg: InitPayload
+  mode: SliceMode
+  finishDeps: () => Parameters<typeof runFinishInit>[1]
+  modelSession: ModelSession
+}
+
+/** runFinishInit over several tasks, with the observers' reactions to it after the last step. */
+async function finishInTasks(
+  open: SlicedOpen,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const deliverRecords = holdMutationRecords((error) =>
+    reportError(error, 'sliced-open-observer'),
+  )
+  let current = true
+  try {
+    current = await runFinishInitSliced(
+      open.msg,
+      { ...open.finishDeps(), holdReady: true },
+      budgetedYield(isCurrent),
+    )
+  } catch (error) {
+    // As on the whole open, a throwing installer leaves the editor usable without the rest.
+    reportError(error, 'sliced-open-finish-init')
+  }
+  // The records of the last step arrive with the microtasks before the next task. Delivered in every
+  // case, so no observer stays held.
+  const next = await nextTask(isCurrent)
+  const delivered = await deliverRecords(budgetedYield(isCurrent))
+  return current && next && delivered && (await nextTask(isCurrent))
+}
+
+function recordSlicePlan(
+  built: Extract<SlicedSurface, { status: 'complete' }>,
+): void {
+  const { outcome, fallback } = built
+  if (outcome?.status === 'complete' && outcome.plan === 'sliced')
+    recordOpenMetrics({
+      slicePlan: 'sliced',
+      sliceUnits: outcome.metrics.units,
+      sliceTasks: outcome.metrics.tasks,
+      sliceMaxTaskMs: outcome.metrics.maxTaskMs,
+    })
+  else
+    recordOpenMetrics({
+      slicePlan: 'whole',
+      sliceWholeReason:
+        fallback ??
+        (outcome?.status === 'complete' && outcome.plan === 'whole'
+          ? outcome.reason
+          : undefined),
+    })
+}
+
+/** The last phases of a sliced open, each in its own task: seed and text model, Undo base, overlay,
+ *  release. The gate refuses input until the last one. */
+async function completeSlicedOpen(
+  open: SlicedOpen,
+  lock: BuildLock,
+  isCurrent: () => boolean,
+): Promise<void> {
+  // The seed and the text model only start without `streaming`; the gate still refuses input.
+  lock.endStreaming()
+  // No `invalidate()`: nothing was serialized from this new editor, and it would refuse the seed that
+  // the host posts after `init` (Task 641).
+  sessionState.editSync?.startIncrementalSeed()
+  // The model build announces the whole document to every decorator, each of which scans it.
+  const announced = spreadWholeUnitChanges(window, budgetedYield(isCurrent))
+  let delivered = false
+  try {
+    shadowGuard(open.modelSession, () => open.modelSession.onEditDomComplete())
+    await nextTask(isCurrent)
+  } finally {
+    delivered = await announced()
+  }
+  if (!delivered || !isCurrent()) return
+  // The Undo base is the complete document, as on the whole open. After the model build, so that the
+  // history engine that owns the document takes it; the entry the after-render pass armed is dropped.
+  disarmAfterRenderUndoEntry(innerVditor())
+  resetHistory()
+  if (!(await nextTask(isCurrent))) return
+  removePrerenderOverlay()
+  removeStreamSpinner()
+  if (!(await nextTask(isCurrent))) return
+  // Before the release: it resolves a click on the overlay against the transferred scroll.
+  bridgePrepaintScroll(false)
+  lock.release()
+  slicedOpen = null
+  recordOpenMetrics({ surface: open.mode, sliceRefusedInputs: lock.refused })
+  recordAfterPaint('completeMs')
+  markEditorReady(open.mode)
+  // Task 646: replay an outside change that arrived during the build.
+  replayDeferredHostUpdate()
+}
+
+/**
+ * Task 735: the open of a document above one slice unit. Vditor was constructed empty; this builds
+ * the surface in slices after `after()` has registered the renderers (so no second wiki render), each
+ * phase in its own tasks: the slices, the post passes, runFinishInit (budgeted), then the seed and the
+ * text model. The editor stays locked (build-gate.ts) and the prerender overlay stays up until all of
+ * it is done; only then do the open metrics, the readiness mark and the typed-text replay happen.
+ */
+async function runSlicedOpen(open: SlicedOpen): Promise<void> {
+  cancelSlicedOpen()
+  const generation = ++openGeneration
+  const root = innerVditor()?.[open.mode]?.element
+  const lock = acquireBuildLock(root)
+  slicedOpen = { generation, lock }
+  // The Undo entry the empty constructor render armed would clone the partial surface mid-build.
+  disarmAfterRenderUndoEntry(innerVditor())
+  const isCurrent = () => slicedOpen?.generation === generation && lock.current
+  // The acceptance asks for progress once the total passes 1 s; the overlay itself stays up.
+  const progress = window.setTimeout(showStreamSpinner, 1000)
+  try {
+    const built = await buildSlicedSurface(open.msg.content, open.mode, lock)
+    if (built.status === 'superseded' || !isCurrent()) return
+    if (built.status === 'failed') {
+      // Fail closed: the whole render failed too. The partial surface stays locked, as for the stream.
+      removePrerenderOverlay()
+      return
+    }
+    recordSlicePlan(built)
+    if (!(await nextTask(isCurrent))) return
+    if (!(await finishInTasks(open, isCurrent))) return
+    await completeSlicedOpen(open, lock, isCurrent)
+  } catch (error) {
+    // The surface is complete here; an editor without one late step beats one that stays locked.
+    reportError(error, 'sliced-open-complete')
+    if (isCurrent()) {
+      removePrerenderOverlay()
+      removeStreamSpinner()
+      lock.release()
+      slicedOpen = null
+      markEditorReady(open.mode)
+      replayDeferredHostUpdate()
+    }
+  } finally {
+    window.clearTimeout(progress)
+  }
+}
 
 export function streamModeDecision(
   streamActive: boolean,
@@ -217,6 +416,8 @@ export function initVditor(
   options?: { hostText?: { text: string; epoch: number } | null },
 ) {
   configureE2EReadiness(msg.e2e === true)
+  // Task 735: a sliced open of the previous init stops here and gives up its lock.
+  cancelSlicedOpen()
   sessionState.lastInitMsg = msg
   applyThemeKind(msg.themeKind ?? msg.theme)
   const accessibilityPalette = isHighContrastTheme(msg.themeKind)
@@ -425,6 +626,13 @@ export function initVditor(
     reopenRememberedPreview,
   )
   const willStream = streamActive && !openPreviewFirst
+  // Task 735: IR and WYSIWYG documents above one slice unit are built in slices from after().
+  const sliceMode = sliceModeOf(defaultOptions.mode ?? 'ir')
+  const willSlice =
+    !willStream &&
+    !openPreviewFirst &&
+    typeof msg.content === 'string' &&
+    shouldSlice(msg.content, defaultOptions.mode ?? 'ir')
   // Constructed from `vditor/src` (we bundle from source); the global is typed from the
   // published `vditor` (dist) types — cast across the two identities at the assignment.
   ;(window as any).vditor = new Vditor('app', {
@@ -438,7 +646,7 @@ export function initVditor(
     // waiting on its own async i18n fetch — so the toolbar is available for the
     // overlay clone immediately. Falls back to Vditor's async load if it's absent.
     i18n: (window as any).VditorI18n,
-    value: willStream || openPreviewFirst ? '' : msg.content,
+    value: willStream || openPreviewFirst || willSlice ? '' : msg.content,
     mode: 'ir',
     cache: { enable: false },
     // Opt-in: the counter recomputes on every keystroke (perf cost on large docs).
@@ -570,60 +778,61 @@ export function initVditor(
       // Non-visual helpers that need the full editor DOM (finish-init.ts). Factored
       // out so the streaming path can run them once the whole document is streamed in;
       // this injects the observer registry + edit-sync report + resolved cdn.
-      const finishInit = (startSeed = true) => {
-        runFinishInit(msg, {
-          observers,
-          cdn:
-            sessionState.lastInitMsg?.cdn ||
-            (window.vditor as any)?.options?.cdn ||
-            '',
-          reportDocMode: () => sessionState.editSync?.reportDocMode(),
-          // Task 607: a missing exact source stays null; rendered bytes are never exact.
-          // Task 643: a deferred edit view has no live source; Preview renders the held text.
-          snapshotExactMarkdown: () =>
-            sessionState.deferredEditView?.text ??
-            sessionState.editSync?.snapshotExactMarkdown() ??
-            null,
-          // Task 700 (G2): the reconstruction also counts as deferred, so it registers no base.
-          editViewDeferred: () =>
-            sessionState.deferredEditView !== null || editViewReconstructing(),
-          hostRevision: () => sessionState.hostRevision,
-          ensureEditView,
-          snapshotPair: () =>
-            sessionState.editSync?.snapshotPair() ?? {
-              exact: null,
-              rendered: window.vditor.getValue(),
-            },
-          // Display consumers never flush typing to get authority (Undo grouping stays as is).
-          acquireExactAuthority: () =>
-            sessionState.editSync?.acquireExactAuthority({
-              background: true,
-            }),
-          snapshotRevision: () => sessionState.editSync?.snapshotRevision(),
-          markEditorChange: () => sessionState.editSync?.markEditorChange(),
-          onHistoryTransition: () =>
-            shadowGuard(modelSession, () => modelSession.onHistoryTransition()),
-          flushHistoryInput: (options) =>
-            sessionState.editSync?.flushHistoryInput(options) ?? false,
-          equivalentToHost: (markdown) =>
-            sessionState.editSync?.equivalentToHost(markdown) ?? false,
-          historyText: () =>
-            sessionState.editSync?.historyText() ?? window.vditor.getValue(),
-          historySnapshotText: (mode, html) =>
-            sessionState.editSync?.historySnapshotText(mode, html),
-          // Task 607: the selection bubble and link popover are exact actions; see main.ts.
-          setApplying: (value) => {
-            if (value) sessionState.editSync?.setActionApplying(true)
-            sessionState.applyingExtensionUpdate = value
-            if (!value) sessionState.editSync?.setActionApplying(false)
+      const finishDeps = (): Parameters<typeof runFinishInit>[1] => ({
+        observers,
+        cdn:
+          sessionState.lastInitMsg?.cdn ||
+          (window.vditor as any)?.options?.cdn ||
+          '',
+        reportDocMode: () => sessionState.editSync?.reportDocMode(),
+        // Task 607: a missing exact source stays null; rendered bytes are never exact.
+        // Task 643: a deferred edit view has no live source; Preview renders the held text.
+        snapshotExactMarkdown: () =>
+          sessionState.deferredEditView?.text ??
+          sessionState.editSync?.snapshotExactMarkdown() ??
+          null,
+        // Task 700 (G2): the reconstruction also counts as deferred, so it registers no base.
+        editViewDeferred: () =>
+          sessionState.deferredEditView !== null || editViewReconstructing(),
+        hostRevision: () => sessionState.hostRevision,
+        ensureEditView,
+        snapshotPair: () =>
+          sessionState.editSync?.snapshotPair() ?? {
+            exact: null,
+            rendered: window.vditor.getValue(),
           },
-          // Task 630: the action variant settles typing first; `publish` is for trusted-input actions.
-          acquireActionAuthority: (opts) =>
-            sessionState.editSync?.acquireExactAuthority(opts) ??
-            Promise.resolve(null),
-          postExact: (markdown, opts) =>
-            sessionState.editSync?.postExact(markdown, opts),
-        })
+        // Display consumers never flush typing to get authority (Undo grouping stays as is).
+        acquireExactAuthority: () =>
+          sessionState.editSync?.acquireExactAuthority({
+            background: true,
+          }),
+        snapshotRevision: () => sessionState.editSync?.snapshotRevision(),
+        markEditorChange: () => sessionState.editSync?.markEditorChange(),
+        onHistoryTransition: () =>
+          shadowGuard(modelSession, () => modelSession.onHistoryTransition()),
+        flushHistoryInput: (options) =>
+          sessionState.editSync?.flushHistoryInput(options) ?? false,
+        equivalentToHost: (markdown) =>
+          sessionState.editSync?.equivalentToHost(markdown) ?? false,
+        historyText: () =>
+          sessionState.editSync?.historyText() ?? window.vditor.getValue(),
+        historySnapshotText: (mode, html) =>
+          sessionState.editSync?.historySnapshotText(mode, html),
+        // Task 607: the selection bubble and link popover are exact actions; see main.ts.
+        setApplying: (value) => {
+          if (value) sessionState.editSync?.setActionApplying(true)
+          sessionState.applyingExtensionUpdate = value
+          if (!value) sessionState.editSync?.setActionApplying(false)
+        },
+        // Task 630: the action variant settles typing first; `publish` is for trusted-input actions.
+        acquireActionAuthority: (opts) =>
+          sessionState.editSync?.acquireExactAuthority(opts) ??
+          Promise.resolve(null),
+        postExact: (markdown, opts) =>
+          sessionState.editSync?.postExact(markdown, opts),
+      })
+      const finishInit = (startSeed = true) => {
+        runFinishInit(msg, finishDeps())
         // Task 643: the seed describes an edit DOM; a deferred open starts it when that DOM is built.
         if (startSeed) sessionState.editSync?.startIncrementalSeed()
         // Task 733: the complete IR edit DOM is mounted (a streamed document only after `endStream`
@@ -777,6 +986,14 @@ export function initVditor(
           return
         }
 
+        if (willSlice && sliceMode) {
+          // Task 735: as for the stream, the toolbar flows in the task that built it (finishInit's own
+          // call is then a no-op), and the overlay stays until the sliced build is complete.
+          installToolbarFlow(observers)
+          void runSlicedOpen({ msg, mode: sliceMode, finishDeps, modelSession })
+          return
+        }
+
         // Small doc: Vditor already rendered msg.content from the constructor. Swap
         // out the host overlay now, BEFORE the helpers, so a throw can't leave it up.
         removePrerenderOverlay()
@@ -800,10 +1017,12 @@ export function initVditor(
         recordAfterPaint('completeMs')
         // Bridge any prepaint scroll into the (fully rendered) editor.
         bridgePrepaintScroll(false)
+        // Task 735: an outside change kept by a sliced build that this init replaced.
+        replayDeferredHostUpdate()
       } finally {
         // Belt-and-suspenders for the non-streaming path: guarantee the overlay is
         // gone even if a helper threw. The streaming path manages it via hooks.
-        if (!willStream) removePrerenderOverlay()
+        if (!willStream && !willSlice) removePrerenderOverlay()
       }
     },
     input() {
@@ -846,7 +1065,11 @@ export function initVditor(
   // it gone after a generous grace period so a broken load degrades to the (empty)
   // editor the user can reload, instead of an indefinite hang. Idempotent no-op
   // on the normal path.
-  setTimeout(removePrerenderOverlay, 8000)
+  // Task 735: a sliced build owns the overlay until its surface is complete; the failsafe must not
+  // uncover a partial document (the build removes the overlay on every exit).
+  setTimeout(() => {
+    if (!buildLocked()) removePrerenderOverlay()
+  }, 8000)
 }
 
 /** Task 733 / 013: the root of the mode the model serves (IR, or WYSIWYG with WYSIWYG units), else null. */

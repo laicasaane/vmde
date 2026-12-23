@@ -2919,6 +2919,30 @@ export function patchEditModeModelText(code) {
   )
 }
 
+// Task 735: Vditor builds the editor in the promise reaction of the Lute script, so evaluating Lute
+// (70 to 150 ms) and the whole `setLute` / `initUI` / `after()` work ran as one task. A macrotask
+// between them lets the browser paint and take input. A promise reaction alone would not end the task.
+const LUTE_LOADED_ANCHOR = `            "vditorLuteScript",
+        ).then(() => {`
+export function patchLuteLoadTask(code) {
+  if (code.includes('VMDE patch, Task 735')) {
+    throw new Error(
+      'patchLuteLoadTask: vditor index.ts is already patched (applied twice?)',
+    )
+  }
+  assertOneAnchor(code, LUTE_LOADED_ANCHOR, 'patchLuteLoadTask', 'index.ts')
+  return code.replace(
+    LUTE_LOADED_ANCHOR,
+    `            "vditorLuteScript",
+        // VMDE patch, Task 735: the editor is built in its own task, not in the one that loads Lute.
+        ).then(() => new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
+            channel.port2.postMessage(null);
+        })).then(() => {`,
+  )
+}
+
 // 036 core C2 (R4.3): Vditor's `setEditMode` (`toolbar/EditMode.ts:23`) changes the surface before VMDE
 // learns of the switch (the toolbar notice is deferred), so a visible IR edit made in the same task was
 // never posted. The patch calls `window.__vmdeBeforeEditMode` (boot/finish-init.ts) as the first statement,
@@ -2945,6 +2969,102 @@ export function patchBeforeEditMode(code) {
       '    // 036 core C2 (VMDE patch R4.3): the user edits are posted before the surface changes.\n' +
       '    (window as any).__vmdeBeforeEditMode?.(vditor, type, typeof event !== "string");',
   )
+}
+
+// Task 735: the sliced IR <-> WYSIWYG switch (boot/sliced-switch.ts). Today the click task serializes the
+// old surface, renders the whole new one and lays it out (0.5 to 3.7 s on the measured documents). The
+// patch lets `window.__vmdeSlicedSwitch` take the switch at the text line, after `hidePanel` and
+// `preventDefault`: `true` means it builds the new surface itself over later tasks; a string is the
+// switch text for this whole path (no second serialization); undefined keeps the upstream text. The
+// sliced commit then calls `setEditMode` again with `vditor.vmdePrebuilt = type`: the flush hook, the
+// text read, the IR `innerHTML` and its preview loop, and WYSIWYG's `renderDomByMd` (innerHTML, previews,
+// then `afterRenderEvent`) are skipped, because the root already holds that DOM; every other line (mode
+// flags, wrappers, after-render pass with its Undo entry, `setPadding`, focus, toolbar, ToC, outline) runs
+// as today. The tail calls `window.__vmdeSwitchCommitted` (editing/switch-events.ts) once the mode is
+// applied, on both paths. Chained after `patchBeforeEditMode` in the same registry entry.
+const SLICED_EDIT_MODE_SENTINEL = '__vmdeSlicedSwitch'
+const SLICED_EDIT_MODE_ANCHORS = {
+  before:
+    '    (window as any).__vmdeBeforeEditMode?.(vditor, type, typeof event !== "string");',
+  text: '        markdownText = (window as any).__vmdeModeSwitchText?.(vditor, type) ?? getMarkdown(vditor);',
+  irRender:
+    '        vditor.ir.element.innerHTML = vditor.lute.Md2VditorIRDOM(markdownText);',
+  irPreviews: `        vditor.ir.element.querySelectorAll(".vditor-ir__preview[data-render='2']").forEach((item: HTMLElement) => {
+            processCodeRender(item, vditor);
+        });`,
+  wysiwygRender: `        renderDomByMd(vditor, markdownText, {
+            enableAddUndoStack: true,
+            enableHint: false,
+            enableInput: false,
+        });`,
+  tail: `    vditor.outline.toggle(vditor, vditor.currentMode !== "sv" && vditor.options.outline.enable, typeof event !== "string");
+};`,
+  import: 'import {renderDomByMd} from "../wysiwyg/renderDomByMd";',
+}
+export function patchEditModeSliced(code) {
+  if (code.includes(SLICED_EDIT_MODE_SENTINEL)) {
+    throw new Error(
+      'patchEditModeSliced: vditor toolbar/EditMode.ts is already patched (applied twice?)',
+    )
+  }
+  for (const anchor of Object.values(SLICED_EDIT_MODE_ANCHORS))
+    assertOneAnchor(code, anchor, 'patchEditModeSliced', 'toolbar/EditMode.ts')
+  const a = SLICED_EDIT_MODE_ANCHORS
+  return code
+    .replace(
+      a.import,
+      `${a.import}\nimport {afterRenderEvent} from "../wysiwyg/afterRenderEvent";`,
+    )
+    .replace(
+      a.before,
+      '    // Task 735 (VMDE patch): the commit of a sliced switch; its root already holds the new DOM.\n' +
+        '    const vmdePrebuilt = (vditor as any).vmdePrebuilt === type;\n' +
+        '    (vditor as any).vmdePrebuilt = undefined;\n' +
+        '    if (!vmdePrebuilt) {\n' +
+        `    ${a.before}\n` +
+        '    }',
+    )
+    .replace(
+      a.text,
+      '        // Task 735 (VMDE patch): true: the sliced switch took over; a string: the text of this switch.\n' +
+        '        const vmdeSliced = vmdePrebuilt ? undefined : (window as any).__vmdeSlicedSwitch?.(vditor, type, event);\n' +
+        '        if (vmdeSliced === true) {\n' +
+        '            return;\n' +
+        '        }\n' +
+        '        markdownText = vmdePrebuilt ? "" : typeof vmdeSliced === "string" ? vmdeSliced :\n' +
+        `    ${a.text.trimStart().replace('markdownText = ', '        ')}`,
+    )
+    .replace(
+      a.irRender,
+      `        if (!vmdePrebuilt) {\n    ${a.irRender}\n        }`,
+    )
+    .replace(
+      a.irPreviews,
+      `        if (!vmdePrebuilt) {\n${a.irPreviews
+        .split('\n')
+        .map((line) => `    ${line}`)
+        .join('\n')}\n        }`,
+    )
+    .replace(
+      a.wysiwygRender,
+      '        const vmdeRenderOptions = {\n' +
+        '            enableAddUndoStack: true,\n' +
+        '            enableHint: false,\n' +
+        '            enableInput: false,\n' +
+        '        };\n' +
+        '        if (vmdePrebuilt) {\n' +
+        '            afterRenderEvent(vditor, vmdeRenderOptions);\n' +
+        '        } else {\n' +
+        '            renderDomByMd(vditor, markdownText, vmdeRenderOptions);\n' +
+        '        }',
+    )
+    .replace(
+      a.tail,
+      `${a.tail.slice(0, -'\n};'.length)}\n` +
+        '    // Task 735 (VMDE patch): the switch is applied (whole path here, sliced path at its commit).\n' +
+        '    (window as any).__vmdeSwitchCommitted?.(vditor, typeof event !== "string");\n' +
+        '};',
+    )
 }
 
 // Task 733 / 045 (F2): Source `processAfterRender` renders the preview synchronously, before VMDE's
@@ -4634,8 +4754,9 @@ export const VDITOR_TS_PATCHES = [
     // Task 536: insertMD/setValue must refresh native and embedded ToCs together; outline.render
     // alone can rewrite heading IDs while leaving embedded data-target-id values stale.
     file: /vditor[/\\]src[/\\]index\.ts$/,
-    // Task 733 / 015: then V-S3 (Source setValue split).
-    transform: (code) => patchSvSetValueSplit(patchTocFullSurfaceRender(code)),
+    // Task 733 / 015: then V-S3 (Source setValue split), then the Lute load task (Task 735).
+    transform: (code) =>
+      patchLuteLoadTask(patchSvSetValueSplit(patchTocFullSurfaceRender(code))),
   },
   {
     // chain the undo/index.ts patches: CJS default-import interop + the split-caret restore
@@ -4746,8 +4867,13 @@ export const VDITOR_TS_PATCHES = [
     // Task 580 CP3-2: the edit-mode rows show names only.
     file: /vditor[/\\]src[/\\]ts[/\\]toolbar[/\\]EditMode\.ts$/,
     // Task 733 / 015: then V-S2 (the model text of a Source switch); 036 core C2: then the flush hook.
+    // Task 735: then the sliced switch and its commit notice.
     transform: (code) =>
-      patchBeforeEditMode(patchEditModeModelText(patchEditModeKeyHints(code))),
+      patchEditModeSliced(
+        patchBeforeEditMode(
+          patchEditModeModelText(patchEditModeKeyHints(code)),
+        ),
+      ),
   },
   {
     // Task 580 CP3-2: the WYSIWYG popover labels and placeholders show names only.

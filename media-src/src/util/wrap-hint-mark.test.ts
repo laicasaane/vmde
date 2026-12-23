@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   clearWrapHints,
   createWrapHintSpan,
   insertWrapHint,
+  holdMutationRecords,
   installWrapHintRecordFilter,
   hintMeasureClone,
   isOwnHintRecord,
@@ -316,5 +317,103 @@ describe('table measurement clones (Task 640 S2d, Task 639 interaction)', () => 
     const table = surface.querySelector('table') as HTMLTableElement
     requestWrapHintReplan(table)
     expect(targets).toEqual([table])
+  })
+})
+
+// Task 735: the sliced open holds observer callbacks over its finish-init steps.
+describe('holdMutationRecords', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const setup = () => {
+    const uninstall = installWrapHintRecordFilter()
+    const root = document.createElement('div')
+    const seen: string[] = []
+    const observe = (name: string) => {
+      const observer = new MutationObserver((records) =>
+        seen.push(`${name}:${records.length}`),
+      )
+      observer.observe(root, { childList: true })
+      return observer
+    }
+    return { uninstall, root, seen, observe }
+  }
+
+  it('merges the records of each observer and delivers them one observer per checkpoint', async () => {
+    const { uninstall, root, seen, observe } = setup()
+    observe('a')
+    observe('b')
+    const release = holdMutationRecords(vi.fn())
+    root.append('1')
+    await tick()
+    root.append('2')
+    await tick()
+    expect(seen).toEqual([])
+    const atCheckpoint: number[] = []
+    await expect(
+      release(async () => {
+        atCheckpoint.push(seen.length)
+        return true
+      }),
+    ).resolves.toBe(true)
+    expect(seen).toEqual(['a:2', 'b:2'])
+    expect(atCheckpoint).toEqual([1, 2])
+    root.append('3')
+    await tick()
+    expect(seen).toEqual(['a:2', 'b:2', 'a:1', 'b:1'])
+    uninstall()
+  })
+
+  it('hands held records to takeRecords and drops them on disconnect', async () => {
+    const { uninstall, root, seen, observe } = setup()
+    const taken = observe('taken')
+    const gone = observe('gone')
+    const release = holdMutationRecords(vi.fn())
+    root.append('1')
+    await tick()
+    expect(taken.takeRecords()).toHaveLength(1)
+    gone.disconnect()
+    await release(async () => true)
+    expect(seen).toEqual([])
+    uninstall()
+  })
+  it('delivers everything when superseded, and past a callback that throws', async () => {
+    const { uninstall, root, seen, observe } = setup()
+    new MutationObserver(() => {
+      throw new Error('one')
+    }).observe(root, { childList: true })
+    observe('a')
+    observe('b')
+    const onError = vi.fn()
+    const release = holdMutationRecords(onError)
+    root.append('1')
+    await tick()
+    await expect(release(async () => false)).resolves.toBe(false)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual(['a:1', 'b:1'])
+    uninstall()
+  })
+  it('gives the records that a delivery causes a delivery of their own', async () => {
+    const { uninstall, root, seen, observe } = setup()
+    let answered = false
+    new MutationObserver(() => {
+      if (!answered) root.append('answer')
+      answered = true
+    }).observe(root, { childList: true })
+    observe('b')
+    const release = holdMutationRecords(vi.fn())
+    root.append('1')
+    await tick()
+    const atCheckpoint: number[] = []
+    await release(async () => {
+      await tick()
+      atCheckpoint.push(seen.length)
+      return true
+    })
+    // The answer joined the record that b was still waiting with.
+    expect(seen).toEqual(['b:2'])
+    expect(atCheckpoint[0]).toBe(0)
+    root.append('2')
+    await tick()
+    expect(seen).toEqual(['b:2', 'b:1'])
+    uninstall()
   })
 })

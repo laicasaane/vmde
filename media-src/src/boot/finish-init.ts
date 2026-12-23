@@ -35,7 +35,15 @@ import {
 import { installPreviewMorph } from '../editing/preview-morph'
 import { installPreviewState } from '../editing/preview-state'
 import { installPreviewTaskCheckboxes } from '../editing/preview-task-checkboxes'
-import { reportEditorMode } from '../chrome/toolbar-actions'
+import {
+  persistAndReportMode,
+  reportEditorMode,
+} from '../chrome/toolbar-actions'
+import {
+  installSwitchCommitHook,
+  onSwitchSettled,
+} from '../editing/switch-events'
+import { installSlicedSwitch } from './sliced-switch'
 import { setupSplitScrollSync } from '../nav/split-scroll-sync'
 import { setupPreviewScrollPreserve } from '../nav/preview-scroll-preserve'
 import {
@@ -182,6 +190,8 @@ import {
 } from '../editing/rewrap-command'
 
 interface FinishInitDeps {
+  /** Task 735: leave `markEditorReady` to the caller (the sliced open marks it at lock release). */
+  holdReady?: boolean
   /** The shared observer registry — every observer below registers through it so a
    *  re-init disposes the previous instance (task 152 item 2). */
   observers: Disposables
@@ -337,19 +347,23 @@ function installUnitFeed(): () => void {
   }
 }
 
-/** Task 733 / 015 (R-1): tells edit-sync of every edit-mode button click (see `EditSync.noteModeSwitch`). */
-function installModeSwitchNotice(): () => void {
-  const onClick = (event: Event): void => {
-    const target = event.target
-    if (
-      !(target instanceof Element) ||
-      !target.closest('.vditor-toolbar [data-mode]')
-    )
-      return
-    setTimeout(() => sessionState.editSync?.noteModeSwitch(), 0)
+/**
+ * Task 733 / 015 (R-1): tells edit-sync of every user switch (see `EditSync.noteModeSwitch`). Task 735:
+ * in the task after the switch's commit (editing/switch-events.ts), which a sliced switch reaches tasks
+ * after the click, and before the mode report and persistence (order 1), so a reader of the report
+ * finds edit-sync rebaselined. Returns the uninstall.
+ */
+export function installModeSwitchNotice(): () => void {
+  const offNotice = onSwitchSettled((commit) => {
+    if (commit.user) sessionState.editSync?.noteModeSwitch()
+  }, 0)
+  const offReport = onSwitchSettled((commit) => {
+    if (commit.user) persistAndReportMode()
+  }, 1)
+  return () => {
+    offNotice()
+    offReport()
   }
-  document.addEventListener('click', onClick, true)
-  return () => document.removeEventListener('click', onClick, true)
 }
 
 /** Task 733 / 045: see `installSourceEditSignals`. */
@@ -761,7 +775,44 @@ function installUnitSpinHook(): () => void {
   }
 }
 
+/** Task 735: the root was built from the init text (a stream, a deferred view or an update mutates it
+ *  afterwards, which ends the proof), so a first switch needs no whole serialization of it. */
+function noteInitSurface(
+  msg: InitPayload,
+  editViewDeferred: (() => boolean) | undefined,
+): void {
+  if (typeof msg.content === 'string' && !editViewDeferred?.())
+    sessionState.editSync?.noteSurfaceText(msg.content)
+}
+
 export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
+  for (const _checkpoint of finishInitSteps(msg, deps)) {
+    // Drained in one task: every caller except the sliced open (runFinishInitSliced).
+  }
+}
+
+/**
+ * Task 735: the same steps for the sliced open, spread over tasks. `yieldIfDue` ends the current task
+ * once its budget is spent and resolves false when the open was superseded; the steps then stop.
+ * The order of the installers is the one runFinishInit has; only task boundaries are added, at the
+ * checkpoints placed before the installers that scan the whole document (each 50-80 ms at factor 16
+ * in the Task 735 profiles).
+ */
+export async function runFinishInitSliced(
+  msg: InitPayload,
+  deps: FinishInitDeps,
+  yieldIfDue: () => Promise<boolean>,
+): Promise<boolean> {
+  for (const _checkpoint of finishInitSteps(msg, deps)) {
+    if (!(await yieldIfDue())) return false
+  }
+  return true
+}
+
+function* finishInitSteps(
+  msg: InitPayload,
+  deps: FinishInitDeps,
+): Generator<void, void, void> {
   const {
     observers,
     cdn,
@@ -1062,6 +1113,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   // Task 458 (outline panel keyboard operability): role="tree"/"treeitem" + roving tabindex +
   // ArrowUp/Down/Left/Right + Enter/Space on the outline items — the resize handle's own keyboard
   // support is wired above, inside setupOutlineResize itself.
+  yield
   observers.set('outline-keyboard', installOutlineKeyboard(window.vditor))
   observers.set(
     'outline-reorder',
@@ -1146,6 +1198,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   // bursts into one trailing rAF pass (coalescePerFrameWithRecords), plus is idempotent AND scoped
   // to the mutated block since task 173 — so the wider #app binding is cheap. (Same rationale as the
   // WYSIWYG code-highlight observer below.)
+  yield
   const app = document.getElementById('app')
   const previewEl = innerVditor()?.preview?.previewElement
   observers.set('webview-context', installWebviewContext(app))
@@ -1165,9 +1218,13 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   // Task 733 / 015: the Source input and mode-switch hooks of patches V-S1 and V-S2. The session is read at
   // call time, so a re-init's session counts.
   // Task 733 / 015 (run-1 repair R-1): Vditor renders a new edit mode without an input event, so the
-  // text model hears of a toolbar or chord switch here. Capture phase: Vditor's mode buttons stop
-  // propagation; the notification runs after `setEditMode` has applied (next task) and re-reads the mode.
+  // text model hears of a toolbar or chord switch here, after `setEditMode` has applied (Task 735: in the
+  // task after the switch's commit) and re-reading the mode.
   observers.set('mode-switch-notice', installModeSwitchNotice())
+  // Task 735: the commit report of the patched `setEditMode` tail, and the sliced IR <-> WYSIWYG switch
+  // that the patched text line hands a large document to (both in `patchEditModeSliced`).
+  observers.set('switch-commit-hook', installSwitchCommitHook(window))
+  observers.set('sliced-switch', installSlicedSwitch(window))
   observers.set(
     'source-input-hooks',
     installSourceInputHooks(window, {
@@ -1184,6 +1241,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
     observers.set('unit-history', installUnitHistoryHook())
     observers.set('replay-insert', installReplayInsertHook())
   }
+  yield
   observers.set('callouts', observeCallouts(app))
   // Task 257: Lute splits details into sibling HTML/body/HTML blocks in edit modes. Pair those
   // siblings on the stable app root; Preview keeps the browser's native details element untouched.
@@ -1255,6 +1313,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
       return frontMatterParser
     },
   }
+  yield
   observers.set('front-matter', observeFrontMatter(app, frontMatterDeps))
   observers.set(
     'preview-front-matter',
@@ -1262,11 +1321,13 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   )
   // Task 655 — bare URLs as links (IR/WYSIWYG span, Preview anchor). Same `#app` + previewEl binding
   // as code refs, registered first so a code-ref match overlapping a URL finds the URL decorated.
+  yield
   observers.set('bare-urls', observeBareUrls(app))
   observers.set('preview-bare-urls', observeBareUrls(previewEl))
   // Task 229 — clickable code references (`src/foo.ts:42`). Same dual `#app` + previewEl
   // binding as callouts, same rationale (survives mode switches; Preview gets its own instance
   // since it's a separate DOM tree Lute re-renders wholesale, not a mutation `#app` would see).
+  yield
   observers.set(
     'code-refs',
     observeCodeRefs(app, (m) => vscode.postMessage(m)),
@@ -1275,6 +1336,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
     'preview-code-refs',
     observeCodeRefs(previewEl, (m) => vscode.postMessage(m)),
   )
+  yield
   observers.set('github-color-literals', observeGithubColorLiterals(app))
   observers.set(
     'preview-github-color-literals',
@@ -1297,10 +1359,12 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
     observeSvgDataImagePreviews(previewEl, cdn),
   )
   observers.set('editor-svg-data-images', observeSvgDataImagePreviews(app, cdn))
+  yield
   observers.set(
     'html-inline-formatting',
     observeHtmlInlineFormattingReaders(app),
   )
+  yield
   observers.set('inline-pictures', observeInlinePictures(app))
   // Code-block edit surface: tag the editable source `<code>` with `.hljs` so the highlight.js
   // theme styles it like the render (size/padding/bg/base colour) — editing matches preview, no
@@ -1418,6 +1482,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   // toolbar so the destination is actually reachable/traversable by keyboard too.
   // Task 661: rows, Escape handler, collapse state and overflow flow install together, at toolbar
   // construction for a streamed open (a no-op here then) and at this spot otherwise.
+  yield
   installToolbarFlow(observers)
   const toolbarEl = innerVditor()?.toolbar?.element
   // Task 506: a collapsed caret inside a word + Ctrl+B/I/D (or the matching toolbar click) wraps
@@ -1468,6 +1533,7 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   // Task 404: the runtime installer preserves the prior ECharts→SMILES→cache→custom→
   // Markmap→ABC→mindmap→Mermaid sequence while making the synchronous cache-before-render
   // contract structural and registering every teardown through Disposables.
+  yield
   installDiagramRuntime({
     app,
     win: window,
@@ -1490,9 +1556,15 @@ export function runFinishInit(msg: InitPayload, deps: FinishInitDeps): void {
   observers.set('sv-selection-edit', installSvSelectionEdit(window))
   // Task 617: VMDE-owned IR replacement of a whole-document selection (document-level, IR only).
   observers.set('ir-whole-document-edit', installIrWholeDocumentEdit(window))
+  yield
+  noteInitSurface(msg, editViewDeferred)
   reportDocMode()
   const mode = innerVditor()?.currentMode
-  if (mode === 'ir' || mode === 'wysiwyg' || mode === 'sv') {
+  // Task 735: a sliced open marks the editor ready when it releases its lock, not here.
+  if (
+    !deps.holdReady &&
+    (mode === 'ir' || mode === 'wysiwyg' || mode === 'sv')
+  ) {
     markEditorReady(mode)
   }
 }

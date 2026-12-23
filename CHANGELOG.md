@@ -65,6 +65,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - Preview remembers your preference unless a path rule or `vmde.editor.defaultMode` overrides it. Reopening a file restores your reading position.
 - The Outline remembers its width and visibility across restarts and honors changes to `vmde.outline.defaultOpen`.
 - Large files open faster. Full Preview streams long documents and loads diagrams near the viewport.
+- The editor no longer freezes while a large document opens, switches between IR and WYSIWYG or changes on disk. Text typed meanwhile is inserted when it is ready.
 - Typing, selecting text and undoing edits in large, table-heavy IR documents are more responsive.
 - With `vmde.image.saveFolder` set to `assets`, uploads follow `markdown.copyFiles.destination`. Dropped documents become Markdown links.
 - With `vmde.theme.content` set to `auto`, VMDE pairs Modern and GitHub themes and uses `markdown.preview.fontFamily` on the fallback theme.

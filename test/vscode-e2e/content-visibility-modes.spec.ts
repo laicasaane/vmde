@@ -1,4 +1,4 @@
-import { wf } from './webview-helpers'
+import { waitForE2EReadiness, wf } from './webview-helpers'
 import { rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -137,6 +137,8 @@ test('a large doc gets content-visibility in BOTH IR and WYSIWYG (413)', async (
     'IR: the heading stays UNcontained (gutter marker)',
   ).toBe('visible')
 
+  // The toolbar takes no click until the sliced build has finished (Task 735).
+  await waitForE2EReadiness(frame, (state) => state.editorEpoch > 0)
   await switchToWysiwyg(frame)
   const wy = await probe(frame, '.vditor-wysiwyg')
   expect(wy.blocks, 'the WYSIWYG pane really built its blocks').toBeGreaterThan(

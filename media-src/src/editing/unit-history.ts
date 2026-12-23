@@ -10,6 +10,7 @@ import {
   type UnitMode,
   unitModeOf,
 } from '../util/unit-changes'
+import { isWritableRoot } from '../util/inner-vditor'
 import { logToHost } from '../util/webview-log'
 import {
   invalidateCaret,
@@ -759,11 +760,7 @@ export function installUnitHistory(
   const canMove = (vditor: Vditor): boolean => {
     const mode = stateOfMode(vditor)
     const root = mode?.element
-    return (
-      !!root &&
-      root.getAttribute('contenteditable') !== 'false' &&
-      !mode.composingLock
-    )
+    return !!root && isWritableRoot(root) && !mode.composingLock
   }
 
   // One Undo or Redo; the stacks are re-read after the record that can push a pending change.

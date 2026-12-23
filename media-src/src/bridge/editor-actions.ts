@@ -21,7 +21,7 @@ import { invalidateCaret } from '../editing/caret'
 import { isTextField } from '../editing/text-field-history'
 import { beginE2EActivity, markE2EError } from '../testing/e2e-readiness'
 import { isCompositionActive } from '../util/caret-gesture'
-import { innerVditor } from '../util/inner-vditor'
+import { innerVditor, isWritableRoot } from '../util/inner-vditor'
 import { activeModeElement } from '../util/source-map'
 import { logToHost, reportError } from '../util/webview-log'
 
@@ -178,7 +178,7 @@ function previewShowing(): boolean {
 function editableSurfaceAvailable(): boolean {
   if (previewShowing()) return false
   const surface = activeEditingSurface()
-  return !!surface && surface.getAttribute('contenteditable') !== 'false'
+  return !!surface && isWritableRoot(surface)
 }
 
 function scopeAllows(scope: EditorActionScope): boolean {

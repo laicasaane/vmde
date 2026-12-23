@@ -40,7 +40,11 @@ interface EditorSessionState {
   // (task 49). Like applyingExtensionUpdate, it suppresses the edit→host sync — a
   // partial getValue() mid-stream would otherwise save a TRUNCATED file. The editor is
   // also held read-only for the duration; both are released in streamRenderIR.onDone.
+  // Task 735: a sliced build (build-gate.ts) holds it the same way until its surface is complete.
   streaming: boolean
+  // Task 735: true for the whole sliced build, also after `streaming` ended and until the gate opens
+  // (build-gate.ts). Host updates wait in `deferredHostUpdate` until then.
+  surfaceBuilding: boolean
   // The active editor's edit→host sync controller (task 152 item 1, edit-sync.ts). Its
   // flush() (Ctrl/Cmd+S), invalidate() (external setValue / streaming) and
   // reportDocMode() (status-bar marker) are driven from the handlers + keybind. Null
@@ -59,6 +63,9 @@ interface EditorSessionState {
   // Task 646: an `update` that arrived while a large document was still streaming in. It is
   // replayed when the stream ends, so an outside change made during the stream is not lost.
   deferredHostUpdate: Extract<HostMessage, { command: 'update' }> | null
+  // Task 735: messages that write into the editor and came while a surface was built in slices; they
+  // are handled in order once the gate opens.
+  deferredHostWrites: HostMessage[]
   // Task 643: set while the edit view has not been built (Preview-first open); null otherwise.
   deferredEditView: DeferredEditView | null
   // An automatic reflow owns the next IR typing publication until its proof attempt settles.
@@ -82,11 +89,13 @@ export const sessionState: EditorSessionState = {
   lastInitMsg: null,
   applyingExtensionUpdate: false,
   streaming: false,
+  surfaceBuilding: false,
   editSync: null,
   modelSession: null,
   deltaSync: null,
   hostRevision: undefined,
   deferredHostUpdate: null,
+  deferredHostWrites: [],
   deferredEditView: null,
   autoWrapPending: false,
   wikiKnownPages: new Set(),

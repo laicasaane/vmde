@@ -184,6 +184,16 @@ type MessageRouterDeps = {
     rerender: boolean,
   ) => void
   cancelAutoWrap: () => void
+  /** Task 735: renders a large whole-text update over several tasks; false: render it whole. */
+  renderHostUpdateInSlices?: (update: {
+    content: string
+    hostText: string
+    epoch: number
+    rendered: () => void
+    shown: () => void
+  }) => boolean
+  /** Task 735: whether `renderHostUpdateInSlices` takes this text in the current mode. */
+  slicesHostUpdate?: (content: string) => boolean
 }
 
 let routerDeps: MessageRouterDeps | undefined
@@ -371,7 +381,11 @@ function applyDeferredUpdate(msg: UpdateMessage): void {
 }
 
 // Task 646 + the update branch of handleUpdate: replace the DOM with the host's text.
-function applyHostUpdate(msg: UpdateMessage): void {
+// `whole`: the replay recovery needs the finished DOM when this returns.
+function applyHostUpdate(
+  msg: UpdateMessage,
+  options: { whole?: boolean } = {},
+): void {
   // Task 646: typing not yet posted is posted now, while the old revision is still held, so the
   // host refuses it visibly instead of the DOM replacement dropping it silently.
   // A repost of the revision already applied (after a rollback or a refused stale edit) is not
@@ -381,6 +395,28 @@ function applyHostUpdate(msg: UpdateMessage): void {
   getRouterDeps().sessionState.hostRevision = msg.revision
   const ownedHistory = ownedCheckboxHistory(msg)
   getRouterDeps().cancelAutoWrap()
+  if (
+    !options.whole &&
+    !ownedHistory &&
+    getRouterDeps().renderHostUpdateInSlices?.({
+      content: msg.content,
+      hostText: msg.raw ?? msg.content,
+      epoch: msg.epoch ?? 0,
+      shown: () => {
+        getRouterDeps().sessionState.deltaSync?.afterUpdate?.(true)
+      },
+      rendered: () => {
+        const { editSync } = getRouterDeps().sessionState
+        editSync?.reseed(msg.incrementalSeed, msg.content)
+        editSync?.reportDocMode()
+        if (!refreshVisiblePreviewAfterHostUpdate(msg.content))
+          (window as any).__vmdeInvalidatePreview?.('content')
+        if (window.vditor && lastDiffChanges.length)
+          renderDiffMarkers(window.vditor, lastDiffChanges)
+      },
+    })
+  )
+    return
   getRouterDeps().sessionState.applyingExtensionUpdate = true
   try {
     // setValue rebuilds the DOM and would drop the caret/scroll to the top (#1912).
@@ -680,6 +716,8 @@ export function handleUpdate(msg: UpdateMessage) {
   if (msg.type === 'init') {
     resetOpenMetrics({ initReceivedMs: openClock() })
     adoptRevision()
+    // This text is newer than an update kept while the surface was built.
+    getRouterDeps().sessionState.deferredHostUpdate = null
     setEmojiPickerCloseOnSelect(msg.options?.emojiPickerCloseOnSelect !== false)
     setEmojiPickerRecentState(msg.emojiRecents)
     // Task 631 F2: the shared toolbar state is known before the toolbar is built, so its first
@@ -715,7 +753,10 @@ export function handleUpdate(msg: UpdateMessage) {
     }
   } else if (getRouterDeps().sessionState.deferredEditView) {
     applyDeferredUpdate(msg)
-  } else if (getRouterDeps().sessionState.streaming) {
+  } else if (
+    getRouterDeps().sessionState.streaming ||
+    getRouterDeps().sessionState.surfaceBuilding
+  ) {
     // A large doc is still streaming in; getValue() is partial. Don't diff/setValue
     // against it (would clobber the stream with a monolithic re-render). The content
     // being streamed is already this init's content. Task 646: keep the update and replay it when
@@ -743,17 +784,20 @@ function recoverReplayUpdate(msg: UpdateMessage): boolean {
     // 036 core C5 (R3.1, R4.1): the whole render renders the recovery's updated target, with the host's
     // content contract (`doc-sync.ts`); the seed belongs to the original text, so it is dropped.
     (text) =>
-      applyHostUpdate({
-        ...msg,
-        content: escapeTableCodePipes(text),
-        raw: text,
-        incrementalSeed: undefined,
-      }),
+      applyHostUpdate(
+        {
+          ...msg,
+          content: escapeTableCodePipes(text),
+          raw: text,
+          incrementalSeed: undefined,
+        },
+        { whole: true },
+      ),
   )
   if (outcome === undefined || outcome === 'none') return false
   // The host text cannot render by units: whole, with no compare against the DOM's serialization.
   if (outcome === 'fallback') {
-    applyHostUpdate(msg)
+    applyHostUpdate(msg, { whole: true })
     return true
   }
   getRouterDeps().cancelAutoWrap()
@@ -767,12 +811,23 @@ function recoverReplayUpdate(msg: UpdateMessage): boolean {
   return true
 }
 
+/** Task 735: whether the surface already shows `content`. The serialization that answers this blocked up to
+ *  1 s on a large document, so there the text the surface is known to hold is compared instead. A known
+ *  text that differs only in form renders again, which costs time but loses nothing of the document. */
+function surfaceShows(content: string): boolean {
+  const { sessionState, slicesHostUpdate } = getRouterDeps()
+  const known = slicesHostUpdate?.(content)
+    ? (sessionState.editSync?.knownSurfaceText() ?? null)
+    : null
+  return (known ?? vditor.getValue()) === content
+}
+
 /** A non-init update outside a deferred view and a stream: by units, by setValue, or the same text. */
 function applyLiveUpdate(msg: UpdateMessage, adoptRevision: () => void): void {
   if (recoverReplayUpdate(msg)) return
   const byUnits = applyHostUpdateByUnits(msg)
   if (byUnits === 'applied') return
-  if (byUnits === 'fallback' && vditor.getValue() !== msg.content) {
+  if (byUnits === 'fallback' && !surfaceShows(msg.content)) {
     applyHostUpdate(msg)
     return
   }
@@ -1347,6 +1402,8 @@ export function runHistoryMove(kind: 'undo' | 'redo'): void {
     applyTextFieldHistory(field, kind)
     return
   }
+  // Task 735: the history of a surface that is replaced next; the webview's own keys are refused too.
+  if (getRouterDeps().sessionState.surfaceBuilding) return
   const inner = innerVditor()
   historyStoreOf(inner)?.[kind]()
 }
@@ -1541,8 +1598,27 @@ function whenEditViewComplete<M extends HostMessage>(
 ): (message: M) => void {
   return (message) => {
     const { sessionState } = getRouterDeps()
-    if (sessionState.deferredEditView !== null || sessionState.streaming) return
+    if (
+      sessionState.deferredEditView !== null ||
+      sessionState.streaming ||
+      sessionState.surfaceBuilding
+    )
+      return
     handler(message)
+  }
+}
+
+// Task 735: a message that writes into the editor and answers something already done (an upload, an
+// outline move) cannot be refused. While a surface is built in slices the write would land on a surface
+// that is replaced next, so it waits for the gate to open.
+function afterSurfaceBuild<M extends HostMessage>(
+  handler: (message: M) => void,
+): (message: M) => void {
+  return (message) => {
+    const { sessionState } = getRouterDeps()
+    if (sessionState.surfaceBuilding)
+      sessionState.deferredHostWrites.push(message)
+    else handler(message)
   }
 }
 
@@ -1596,15 +1672,22 @@ const messageHandlers: HostMessageHandlers = {
     }
     const { sessionState } = getRouterDeps()
     // A deferred view or a stream keeps the update for later: the host text is not shown yet.
-    const shownNow = !sessionState.deferredEditView && !sessionState.streaming
+    const shownNow =
+      !sessionState.deferredEditView &&
+      !sessionState.streaming &&
+      !sessionState.surfaceBuilding
     let shown = false
     try {
       handleUpdate(msg)
       shown = shownNow
     } finally {
+      // Task 735: the slices began just now; the update's `shown` makes this call after its history reset.
+      const inSlices =
+        shown && sessionState.surfaceBuilding && msg.type !== 'init'
+
       // Task 733 / 010 (G9): a refused exact delta rolls back once the editor shows the host text; an
       // update that threw or is kept for later drops it.
-      sessionState.deltaSync?.afterUpdate?.(shown)
+      if (!inSlices) sessionState.deltaSync?.afterUpdate?.(shown)
     }
   },
   'set-theme': handleSetTheme,
@@ -1638,7 +1721,7 @@ const messageHandlers: HostMessageHandlers = {
   'assets-changed': handleAssetsChanged,
   'get-cursor-offset': handleGetCursorOffset,
   'diff-info': handleDiffInfo,
-  uploaded: handleUploaded,
+  uploaded: afterSurfaceBuild(handleUploaded),
   announce: (message) => announce(message.message),
   'scroll-to-heading': handleScrollToHeading,
   'reveal-line': handleRevealLine,
@@ -1767,10 +1850,10 @@ const messageHandlers: HostMessageHandlers = {
   'prepare-outline-section-move': whenEditViewComplete((message) =>
     getRouterDeps().prepareOutlineSectionMove(message),
   ),
-  'outline-section-move-outcome': (message) => {
+  'outline-section-move-outcome': afterSurfaceBuild((message) => {
     getRouterDeps().finishOutlineSectionMove(message)
     getRouterDeps().sessionState.modelSession?.onHostWriteOutcome(message)
-  },
+  }),
   'trigger-toolbar-hotkey': handleTriggerToolbarHotkey,
   'editor-action': handleEditorAction,
   // Task 580 CP2-12 — the host's will-save flush; see save-flush.ts.

@@ -4,7 +4,11 @@ import {
   type BlockActionIntent,
   type MovableBlock,
 } from '../../../src/shared/block-move'
-import { innerVditor, type InnerVditor } from '../util/inner-vditor'
+import {
+  innerVditor,
+  type InnerVditor,
+  isWritableRoot,
+} from '../util/inner-vditor'
 import { topLevelBlocks } from './section-range'
 import {
   createSourceBlockIndex,
@@ -504,8 +508,7 @@ export function installBlockHandleLayer(
     snapshot?: { exact: string; rendered: string } | null,
   ): BlockHandleUnit[] | null => {
     const root = getActiveRoot()
-    if (!root?.isConnected || root.getAttribute('contenteditable') === 'false')
-      return null
+    if (!root?.isConnected || !isWritableRoot(root)) return null
     const source = snapshot === undefined ? actions.snapshot() : snapshot
     if (!source) return null
     return resolveBlockHandleUnits(
@@ -565,7 +568,7 @@ export function installBlockHandleLayer(
     const root = getActiveRoot()
     if (
       !root?.isConnected ||
-      root.getAttribute('contenteditable') === 'false' ||
+      !isWritableRoot(root) ||
       !root.contains(event.target as Node)
     )
       return

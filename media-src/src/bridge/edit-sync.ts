@@ -53,6 +53,12 @@ import {
  */
 type SaveOutcome = 'clean' | 'published' | 'disposed' | 'unproven'
 
+/** Task 735: a switch text and where it came from (`switchTextSource` in the open metrics). */
+interface SwitchText {
+  text: string
+  source: 'model' | 'proof' | 'cache'
+}
+
 /** The live edit-sync controller for one editor instance. */
 export interface EditSync {
   /** Task 733 (007-B): the delta publisher of this instance, or null when no text model serves it. */
@@ -65,6 +71,19 @@ export interface EditSync {
    * is still unpublished leaves it to the next post, as before.
    */
   noteModeSwitch(): void
+  /**
+   * Task 735: the text of an IR <-> WYSIWYG switch without a whole serialization of the old surface:
+   * the model text (IR, model live; pending typing goes out as a delta first), the text the root was
+   * built from or last posted while nothing has changed it since, or the IR incremental cache. Pending
+   * WYSIWYG typing is posted first (its own whole serialization), and its post becomes the proof. Null:
+   * no cheap source; the caller serializes the surface (`getValue`).
+   */
+  switchText(): SwitchText | null
+  /** Task 735: the text the surface shows, when it is known without a serialization; it posts nothing.
+   *  `null` with typing not yet posted, during a composition, and in Source. */
+  knownSurfaceText(): string | null
+  /** Task 735: `text` renders the active root as it is now (a switch or open built it from `text`). */
+  noteSurfaceText(text: string): void
   /** Resume an ordinary typing post held for an automatic exact-source attempt. */
   resumeDeferredInput(): void
   /** Task 733 / 022 (Q-183): the next whole-text `edit.sequence`, taken by a held history transition. */
@@ -1476,8 +1495,57 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
   ): { rebind: true } | undefined =>
     shadowCall(() => deps.modelSession?.beforeWholeTextPost(sequence, options))
 
+  // Task 735: the text that renders the active root as it is, while nothing has changed the root since
+  // (J2 of the switch design). Any content record the seed observer would count ends it, and so do
+  // input marks (an attribute-only edit such as a WYSIWYG checkbox comes with one). A quiet decorator
+  // write (`writeQuietly`) and the wrap hints are serialization-neutral and keep it.
+  let surfaceProof: {
+    root: Element
+    text: string
+    observer: MutationObserver
+    unregister: () => void
+  } | null = null
+  const dropSurfaceProof = (): void => {
+    surfaceProof?.observer.disconnect()
+    surfaceProof?.unregister()
+    surfaceProof = null
+  }
+  const noteSurfaceText = (text: string): void => {
+    dropSurfaceProof()
+    const root = activeModeElement(window.vditor) as unknown
+    if (!(root instanceof Element) || typeof MutationObserver === 'undefined')
+      return
+    const onRecords = (records: MutationRecord[]): void => {
+      if (records.some(seedMutationAffectsSource)) dropSurfaceProof()
+    }
+    const observer = new MutationObserver(onRecords)
+    const unregister = registerQuietObserver(observer, onRecords)
+    observer.observe(root, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['checked'],
+    })
+    surfaceProof = { root, text, observer, unregister }
+  }
+  const provenSurfaceText = (): string | null => {
+    const proof = surfaceProof
+    if (!proof || userInputPending) return null
+    if (
+      proof.root !== (activeModeElement(window.vditor) as unknown) ||
+      proof.observer.takeRecords().some(seedMutationAffectsSource)
+    ) {
+      dropSurfaceProof()
+      return null
+    }
+    return proof.text
+  }
+
   const notePlainPost = (content: string, sequence: number): void => {
     lastPlainPost = { sequence, content }
+    // Task 735: the post was serialized from the DOM as it is now.
+    noteSurfaceText(content)
     deferredPlainPost = false
     hostBase = null
     hostReference = content
@@ -1661,15 +1729,48 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
     previousMode: string | null,
     currentMode: string | null,
   ): void => {
-    const keptText =
-      previousMode === 'sv' || currentMode === 'sv'
-        ? deps.modelSession?.modeSwitchText?.()
-        : undefined
+    // Read before `onModeChange` tears the old model down; the session keeps it for a Source switch.
+    if (previousMode === 'sv' || currentMode === 'sv')
+      deps.modelSession?.modeSwitchText?.()
     shadowCall(() => deps.modelSession?.onModeChange(currentMode))
-    if (keptText === undefined) serializeForHost()
-    else lastSerializeMode = currentMode
+    // Task 735: no serialization of the new surface. Its result was dropped, and in IR it was a whole
+    // `fullReset` of the incremental cache in the task after the switch (323 ms at factor 4). The
+    // cache rebaselines at the next serialization instead: `lastSerializeMode` is not `ir-incremental`.
+    incrementalIr.invalidate()
+    lastSerializeMode = currentMode
     reportDocMode()
     syncUndoDelay()
+  }
+
+  /** Task 735: the IR sources of `switchText`: the model text, the proof, the incremental cache. */
+  const irSwitchText = (): SwitchText | null => {
+    const model = liveExactText()
+    if (model !== null) return { text: model, source: 'model' }
+    const proven = provenSurfaceText()
+    if (proven !== null) return { text: proven, source: 'proof' }
+    const cached = incrementalHistoryText()
+    return cached === undefined ? null : { text: cached, source: 'cache' }
+  }
+
+  /** Task 735: see `EditSync.switchText`. */
+  const switchText = (): SwitchText | null => {
+    if (composing() || isSuppressed()) return null
+    const mode = window.vditor.getCurrentMode?.() ?? null
+    if (mode === 'ir') return irSwitchText()
+    // The post's own whole serialization (every WYSIWYG edit pays it); its content becomes the proof.
+    if (mode === 'wysiwyg' && userInputPending) pendingEdit.flush()
+    const proven = provenSurfaceText()
+    return proven === null ? null : { text: proven, source: 'proof' }
+  }
+
+  /** Task 735: see `EditSync.knownSurfaceText`. */
+  const knownSurfaceText = (): string | null => {
+    // Dirty units: reading the model text would publish them first.
+    if (composing() || isSuppressed() || hasPendingInputPost()) return null
+    if (deltaPort?.hasDirty()) return null
+    const mode = window.vditor.getCurrentMode?.() ?? null
+    if (mode === 'ir') return irSwitchText()?.text ?? null
+    return mode === 'wysiwyg' ? provenSurfaceText() : null
   }
 
   /** Task 733 / 015 (R-1): see `EditSync.noteModeSwitch`. Re-reads the modes at call time. */
@@ -2434,6 +2535,7 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
     },
     schedule: () => {
       deferredSeedOpen = false
+      dropSurfaceProof()
       if (exactTransactionRendered === null) editBeforeAnchor = true
       scheduleRendererPerf()
       pendingEdit.schedule()
@@ -2441,6 +2543,7 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
     markUserInput: (isTrusted = true) => {
       countUserInputMark(isTrusted)
       deferredSeedOpen = false
+      dropSurfaceProof()
       if (exactTransactionRendered === null) editBeforeAnchor = true
       // Programmatic setValue emits an untrusted input while its known exact seed is settling.
       // A trusted keyboard/paste edit always revokes that ownership; other synthetic editor
@@ -2468,6 +2571,7 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
     },
     markEditorChange: () => {
       deferredSeedOpen = false
+      dropSurfaceProof()
       if (exactTransactionRendered === null) editBeforeAnchor = true
     },
     noteSourceEdit: () => {
@@ -2630,6 +2734,7 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
     receiveExactRefusal,
     invalidate: () => {
       deferredSeedOpen = false
+      dropSurfaceProof()
       advanceSourceRevision()
       cancelRendererPerf()
       cancelSeed()
@@ -2653,6 +2758,9 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
     },
     reportDocMode,
     noteModeSwitch,
+    switchText,
+    knownSurfaceText,
+    noteSurfaceText,
     startIncrementalSeed,
     receiveDeferredSeed,
     dispose: () => {
@@ -2661,6 +2769,7 @@ export function createEditSync(deps: EditSyncDeps): EditSync {
       removeSaveWake = undefined
       for (const waiter of saveWaiters.splice(0)) settleSave(waiter, 'disposed')
       deferredSeedOpen = false
+      dropSurfaceProof()
       advanceSourceRevision()
       pendingEdit.cancel()
       deferredPlainPost = false

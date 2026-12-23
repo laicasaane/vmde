@@ -5,6 +5,7 @@ import {
   createOutlineMoveRoutes,
   type OutlineHeadingIdentity,
 } from '../nav/outline-move-routes'
+import { renderHostUpdateInSlices, slicesHostUpdate } from './sliced-update'
 import { logToHost, reportError } from '../util/webview-log'
 
 import { fixLinkClick } from '../links/link-click-fix'
@@ -27,6 +28,7 @@ import {
   initOnlyChanged,
 } from './live-config'
 import { configureDeferredEditView } from './deferred-edit-view'
+import { installBuildGate } from './build-gate'
 import { sessionState } from './editor-session-state'
 import { installSourceEditSignals } from './finish-init'
 import {
@@ -158,6 +160,12 @@ import '../vscode-chrome.css'
 // running before any other window-capture `compositionend` listener (none is registered by an import;
 // test/backend/source-edit-wiring.test.ts checks both).
 installSourceEditSignals({ isEditorInput: isActiveEditorInput })
+// Task 735 (review L2): the input gate of the sliced build. It is the first window-capture listener of
+// every event it gates (keydown, beforeinput, paste, cut, drop, dragstart and toolbar pointer events),
+// so input during a build is refused before any other capture handler (undo-boundaries' Undo seed, the
+// unit engine) can read the partial document. The Source edit signals above register none of those
+// events (only `input`, `compositionstart` and `compositionend`) and keep their first place (Q-290).
+installBuildGate(window)
 // Task 294: establish the composition authority before any capture-phase key interceptor below can
 // observe an IME keydown; every handler then reads the same state instead of racing local flags.
 installCompositionState()
@@ -767,6 +775,8 @@ configureMessageRouter({
   finishOutlineSectionMove,
   applyAutoWrapConfig,
   cancelAutoWrap: () => autoWrapController.cancel(),
+  renderHostUpdateInSlices,
+  slicesHostUpdate,
 })
 
 // Wire the host→webview message listener (message-router.ts): one handler per

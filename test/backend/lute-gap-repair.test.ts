@@ -12,8 +12,6 @@ import {
   dropInsertedCodeGaps,
   inlineCodeGaps,
   patchLuteGapRepair,
-  repairWysiwygDom,
-  restoreCellGaps,
 } from '../../src/shared/lute-gap-repair'
 import {
   isLuteArtifactBuilt,
@@ -189,47 +187,30 @@ describe('patchLuteGapRepair', () => {
     expect(seen).toEqual(['a`b`', 'a`b`'])
   })
 
-  it('wraps the IR pair too, each with its own oracle', () => {
-    const trimmed =
-      '<table><tbody><tr><td>a<span data-type="strong">b</span></td></tr></tbody></table>'
-    const oracle =
-      '<table><tbody><tr><td>a <strong>b</strong></td></tr></tbody></table>'
-    const seen: string[] = []
+  it('never renders the oracle for the IR pair (Task 735: a second render of the document)', () => {
+    const cell =
+      '<table><tbody><tr><td>a<span>b</span></td></tr></tbody></table>'
+    let calls = 0
     const lute = {
-      Md2VditorIRDOM: () => trimmed,
-      SpinVditorIRDOM: () => trimmed,
-      VditorIRDOM2Md: () => '| a **b** |',
+      Md2VditorIRDOM: () => cell,
+      SpinVditorIRDOM: () => cell,
+      VditorIRDOM2Md: () => '| a**b** |',
       VditorDOM2Md: () => '',
-      Md2HTML: (md: string) => {
-        seen.push(md)
-        return oracle
+      Md2HTML: () => {
+        calls++
+        return ''
       },
     }
     patchLuteGapRepair(lute as never)
-    expect(lute.Md2VditorIRDOM('| a **b** |')).toContain('>a <span')
-    expect(lute.SpinVditorIRDOM(trimmed)).toContain('>a <span')
-    expect(seen).toEqual(['| a **b** |', '| a **b** |'])
-  })
-
-  it('renders the oracle at most once per repaired WYSIWYG output', () => {
-    // Both WYSIWYG repairs run on the same output; they must share one oracle render.
-    let calls = 0
-    const html =
-      `<table><tbody><tr><td>a<strong>b</strong></td>` +
-      `<td>c <code data-marker="\`">${ZWSP}d</code>${ZWSP}</td></tr></tbody></table>`
-    const out = repairWysiwygDom(html, () => {
-      calls++
-      return '<table><tbody><tr><td>a <strong>b</strong></td><td>c<code>d</code></td></tr></tbody></table>'
-    })
-    expect(calls).toBe(1)
-    expect(out).toContain('>a <strong') // cell gap restored
-    expect(out).toContain(`c${ZWSP}<code`) // invented code space taken back out
+    expect(lute.Md2VditorIRDOM('| a**b** |')).toBe(cell)
+    expect(lute.SpinVditorIRDOM(cell)).toBe(cell)
+    expect(calls).toBe(0)
   })
 
   it('survives an oracle that throws inside the shared render', () => {
     const html = `<p>a <code data-marker="\`">${ZWSP}b</code>${ZWSP}</p>`
     expect(
-      repairWysiwygDom(html, () => {
+      dropInsertedCodeGaps(html, () => {
         throw new Error('cold lute')
       }),
     ).toBe(html)
@@ -251,66 +232,6 @@ describe('patchLuteGapRepair', () => {
     expect((lute.SpinVditorDOM as (h: string) => string)(invented)).toContain(
       `a${ZWSP}<code`,
     )
-  })
-})
-
-describe('restoreCellGaps', () => {
-  const irCell = (prefix: string) =>
-    `<table><tbody><tr><td>x</td><td>${prefix}<span data-type="code" class="vditor-ir__node">c</span></td></tr></tbody></table>`
-  const oracleCell = (prefix: string) =>
-    `<table><tbody><tr><td>x</td><td>${prefix}<code>c</code></td></tr></tbody></table>`
-
-  it('puts back the space Lute dropped in front of a cell element', () => {
-    expect(restoreCellGaps(irCell('a'), () => oracleCell('a '))).toBe(
-      irCell('a '),
-    )
-  })
-
-  it('restores the source whitespace verbatim (tab, double space)', () => {
-    expect(restoreCellGaps(irCell('a'), () => oracleCell('a\t'))).toBe(
-      irCell('a\t'),
-    )
-    expect(restoreCellGaps(irCell('a'), () => oracleCell('a  '))).toBe(
-      irCell('a  '),
-    )
-  })
-
-  it('adds nothing when the source has no whitespace there', () => {
-    expect(restoreCellGaps(irCell('a'), () => oracleCell('a'))).toBe(
-      irCell('a'),
-    )
-  })
-
-  it('never calls the oracle for a plain-text cell', () => {
-    let calls = 0
-    const html = '<table><tbody><tr><td>plain text</td></tr></tbody></table>'
-    expect(
-      restoreCellGaps(html, () => {
-        calls++
-        return html
-      }),
-    ).toBe(html)
-    expect(calls).toBe(0)
-  })
-
-  it('bails out when the cell counts disagree', () => {
-    expect(restoreCellGaps(irCell('a'), () => '<p>not a table</p>')).toBe(
-      irCell('a'),
-    )
-  })
-
-  it('bails out when the prefix is not the oracle minus its whitespace', () => {
-    expect(restoreCellGaps(irCell('a'), () => oracleCell('DIFFERENT '))).toBe(
-      irCell('a'),
-    )
-  })
-
-  it('handles a cell that carries an alignment attribute', () => {
-    const ir =
-      '<table><tbody><tr><td align="left">a<span data-type="code">c</span></td></tr></tbody></table>'
-    const oracle =
-      '<table><tbody><tr><td align="left">a <code>c</code></td></tr></tbody></table>'
-    expect(restoreCellGaps(ir, () => oracle)).toContain('>a <span')
   })
 })
 
@@ -358,15 +279,10 @@ beforeAll(() => {
   wysiwygRoundTrip = (md) =>
     trim(
       lute.VditorDOM2Md(
-        repairWysiwygDom(lute.Md2VditorDOM(md), () => lute.Md2HTML(md)),
+        dropInsertedCodeGaps(lute.Md2VditorDOM(md), () => lute.Md2HTML(md)),
       ),
     )
-  irRoundTrip = (md) =>
-    trim(
-      lute.VditorIRDOM2Md(
-        restoreCellGaps(lute.Md2VditorIRDOM(md), () => lute.Md2HTML(md)),
-      ),
-    )
+  irRoundTrip = (md) => trim(lute.VditorIRDOM2Md(lute.Md2VditorIRDOM(md)))
 })
 
 describe('the WYSIWYG round-trip, repaired', () => {
@@ -424,11 +340,13 @@ describe('the WYSIWYG round-trip, repaired', () => {
   })
 })
 
-describe('the IR round-trip in a table cell, repaired', () => {
+// Task 735: an older Lute dropped this whitespace and a repair put it back, at the cost of a second
+// render of the whole document. These cases hold the RAW output of the pinned Lute, so an update that
+// drops it again fails here instead of changing saved files.
+describe('whitespace before the first inline element of a table cell (raw Lute)', () => {
   const cell = (content: string) => `| h | n |\n|---|---|\n| x | ${content} |\n`
   const rowOf = (md: string) => irRoundTrip(md).split('\n')[2]
 
-  // Every inline type loses its space before the fix — this is NOT an inline-code defect.
   it.each([
     'a `b`',
     'a **b**',
@@ -454,20 +372,21 @@ describe('the IR round-trip in a table cell, repaired', () => {
     },
   )
 
-  it('repairs header cells too', () => {
+  it('holds in header cells too', () => {
     expect(irRoundTrip('| a `x` | n |\n|---|---|\n| p | q |\n')).toContain(
       'a `x`',
     )
   })
 
-  it('survives the spin — SpinVditorIRDOM re-deletes it on every keystroke', () => {
+  it('survives the spins of repeated keystrokes in both modes', () => {
     const md = cell('a `b` c')
-    let dom = restoreCellGaps(lute.Md2VditorIRDOM(md), () => lute.Md2HTML(md))
+    let dom = lute.Md2VditorIRDOM(md)
+    let wysiwyg = lute.Md2VditorDOM(md)
     for (let i = 0; i < 3; i++) {
-      dom = restoreCellGaps(lute.SpinVditorIRDOM(dom), () =>
-        lute.Md2HTML(lute.VditorIRDOM2Md(dom)),
-      )
+      dom = lute.SpinVditorIRDOM(dom)
+      wysiwyg = lute.SpinVditorDOM(wysiwyg)
     }
+    expect(lute.VditorDOM2Md(wysiwyg)).toContain('a `b` c')
     expect(lute.VditorIRDOM2Md(dom)).toContain('a `b` c')
   })
 
@@ -477,10 +396,8 @@ describe('the IR round-trip in a table cell, repaired', () => {
     expect(wysiwygRoundTrip(md).split('\n')[2]).toContain('a `b` and **c**')
   })
 
-  // Lute 8928f186 fixes the upstream WYSIWYG builder itself. Keep the local repair in the assertion
-  // too: it remains an idempotent compatibility layer for older or re-spun DOM shapes.
   it.each(['a **b**', 'a *b*', 'a [l](u)', 'a $x$', 'a ~~s~~'])(
-    'the WYSIWYG builder and compatibility repair preserve: %j',
+    'the WYSIWYG builder preserves: %j',
     (content) => {
       const md = cell(content)
       expect(lute.VditorDOM2Md(lute.Md2VditorDOM(md)).split('\n')[2]).toContain(
@@ -498,11 +415,11 @@ describe('the IR round-trip in a table cell, repaired', () => {
 
 describe('the spin repair (every keystroke)', () => {
   const spin = (html: string) =>
-    repairWysiwygDom(lute.SpinVditorDOM(html), () =>
+    dropInsertedCodeGaps(lute.SpinVditorDOM(html), () =>
       lute.Md2HTML(lute.VditorDOM2Md(html)),
     )
   const build = (md: string) =>
-    repairWysiwygDom(lute.Md2VditorDOM(md), () => lute.Md2HTML(md))
+    dropInsertedCodeGaps(lute.Md2VditorDOM(md), () => lute.Md2HTML(md))
 
   it('is stable — spin re-inserts the space, the repair keeps taking it back out', () => {
     let dom = build('x`a`y `b`')
@@ -524,5 +441,36 @@ describe('the spin repair (every keystroke)', () => {
     const dom = `<p data-block="0">a<wbr><code data-marker="\`">${ZWSP}b</code>${ZWSP}</p>`
     expect(spin(dom)).toContain('a<wbr>')
     expect(spin(dom)).not.toContain('<wbr> <code')
+  })
+})
+
+// Task 735: every whitespace form in front of every inline element, in both modes, against the
+// source's own HTML rendering.
+describe('cell whitespace equals the source for every inline element', () => {
+  const gapOf = (html: string) =>
+    /(\s*)$/.exec(/<td>([^<]*)</.exec(html)?.[1] ?? 'no cell')?.[1]
+  const cells = ['a ', 'a', 'a\t', 'a  ', 'é ', 'a\u00a0'].flatMap((before) =>
+    [
+      '`b`',
+      '**b**',
+      '_b_',
+      '~~b~~',
+      '[l](u)',
+      '[r]',
+      '![i](u)',
+      '$x$',
+      '<b>b</b>',
+      'https://a.b',
+    ].map((element) => `${before}${element} t`),
+  )
+  it.each(cells)('%j', (cell) => {
+    const md = `| h |\n| --- |\n| ${cell} |\n\n[r]: u\n`
+    const want = gapOf(lute.Md2HTML(md))
+    expect(gapOf(lute.Md2VditorIRDOM(md))).toBe(want)
+    // WYSIWYG goes through the glued-code repair: Lute still invents that one space (Task 370).
+    const wysiwyg = dropInsertedCodeGaps(lute.Md2VditorDOM(md), () =>
+      lute.Md2HTML(md),
+    )
+    expect(gapOf(wysiwyg)).toBe(want)
   })
 })

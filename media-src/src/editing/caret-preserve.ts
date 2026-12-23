@@ -33,25 +33,33 @@ function caretOffset(el: HTMLElement): number | null {
 // Run `mutate` (a full re-render such as setValue) while keeping the caret + scroll put.
 // Exported for both production (main.ts update path) and the e2e mechanism test.
 export function preserveCaretAndScroll(vditor: any, mutate: () => void): void {
+  const restore = captureCaretAndScroll(vditor)
+  mutate()
+  restore()
+}
+
+/** The two halves of `preserveCaretAndScroll`, for a re-render that spans tasks (Task 735). `scroll: false`
+ *  leaves the scroll position to the user, who moved it meanwhile. */
+export function captureCaretAndScroll(
+  vditor: any,
+): (options?: { scroll?: boolean }) => void {
   const el = vditor?.vditor?.[vditor.getCurrentMode()]?.element as
     | HTMLElement
     | undefined
-  if (!el) {
-    mutate()
-    return
-  }
+  if (!el) return () => undefined
   const offset = caretOffset(el)
   const scroller = findScroller(el)
   const savedScroll = scroller.scrollTop
-  mutate()
-  // setValue rebuilds synchronously; re-resolve the element (mode can't change here, but
-  // the element node is fresh) and restore.
-  const fresh = (vditor?.vditor?.[vditor.getCurrentMode()]?.element ||
-    el) as HTMLElement
-  if (offset != null) {
-    requestCaret({ textOffset: offset })
+  return ({ scroll = true } = {}) => {
+    // Re-resolve the element (mode can't change here, but the element node is fresh) and restore.
+    const fresh = (vditor?.vditor?.[vditor.getCurrentMode()]?.element ||
+      el) as HTMLElement
+    if (offset != null) {
+      requestCaret({ textOffset: offset })
+    }
+    if (!scroll) return
+    const sc = findScroller(fresh)
+    const max = Math.max(0, sc.scrollHeight - sc.clientHeight)
+    sc.scrollTop = Math.min(savedScroll, max)
   }
-  const sc = findScroller(fresh)
-  const max = Math.max(0, sc.scrollHeight - sc.clientHeight)
-  sc.scrollTop = Math.min(savedScroll, max)
 }

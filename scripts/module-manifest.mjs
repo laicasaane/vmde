@@ -211,6 +211,7 @@ export const WEBVIEW_MODULES = {
       'source-map',
       'math-source', // Task 551 — source-byte helpers shared by GitHub inline-math rendering tests.
       'stream-chunk',
+      'slice-plan', // Task 735 — pure top-level slice plan (row groups for large tables) of the sliced open.
       'document-text', // Task 643 — the document text while no edit view is built.
       'open-metrics', // Task 643 — open timings read by the real-VS-Code timing spec.
       'preview-chunk', // Task 643 — pure full-Preview chunk and footnote plan.
@@ -266,7 +267,12 @@ export const WEBVIEW_MODULES = {
   },
   boot: {
     module: 'boot', dir: 'boot',
-    ids: ['vditor-theme', 'main', 'preload', 'finish-init', 'toolbar-flow-install', 'init-payload', 'deferred-edit-view', 'vditor-init', 'vditor-options', 'live-config', 'editor-session-state'],
+    ids: ['vditor-theme', 'main', 'preload', 'finish-init', 'toolbar-flow-install', 'init-payload', 'deferred-edit-view', 'vditor-init', 'vditor-options', 'live-config', 'editor-session-state',
+      'build-gate', // Task 735 — the input gate and lock of a sliced build.
+      'frame-pace', // Task 735 — the pause between the held observers of a sliced build.
+      'sliced-update', // Task 735 — a whole-text host update rendered in place in slices.
+      'sliced-switch', // Task 735 — the sliced IR <-> WYSIWYG switch (cover, build, prebuilt commit).
+    ],
   },
   // `editor-actions` (task 580) — the gated dispatcher for `editor-action` host messages; its only
   // production importer is message-router, an intra-module edge.
@@ -276,6 +282,7 @@ export const WEBVIEW_MODULES = {
   editing: {
     module: 'editing', dir: 'editing',
     ids: [
+      'switch-events', // Task 735 — the applied edit-mode switch, for readers that assumed a synchronous switch.
       'details-source', // Task 574 — Details source index, block-range resolver and status classifier.
       'details-selection-state', // Task 574 — passive Details state from the shared source index.
       'sv-selection-edit', // Task 619 — pure ownership predicate and text model for VMDE-owned SV selection edits at a line start.
@@ -520,6 +527,7 @@ export const WEBVIEW_MODULES = {
       'render-cache-client',
       'faithful-render',
       'stream-render',
+      'sliced-render', // Task 735 — sliced IR/WYSIWYG build into the live root, beside the large-file stream.
       'abc-fit',
       'echarts-apply',
       'echarts-fit',

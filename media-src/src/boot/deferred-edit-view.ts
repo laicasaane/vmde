@@ -11,7 +11,14 @@ import {
   streamRenderIR,
   streamRenderSV,
 } from '../diagrams/stream-render'
+import {
+  SliceBuildError,
+  type SliceMode,
+  type SliceOutcome,
+  sliceRender,
+} from '../diagrams/sliced-render'
 import { reportError } from '../util/webview-log'
+import { acquireBuildLock, type BuildLock } from './build-gate'
 import {
   type DeferredCheckboxEntry,
   sessionState,
@@ -104,9 +111,74 @@ async function streamBuild(text: string, mode: string): Promise<boolean> {
   }
 }
 
+/** Task 735: the edit modes the sliced build serves (Source keeps the whole render). */
+export function sliceModeOf(mode: string | undefined): SliceMode | null {
+  return mode === 'ir' || mode === 'wysiwyg' ? mode : null
+}
+
+/** Task 735: documents above this size are built in slices; a smaller one renders whole in one task that
+ *  is under the limit anyway, without a lock. The sliced switch (sliced-switch.ts) shares it. */
+export const SLICE_MIN_CHARS = 4_000
+
+export function shouldSlice(text: string, mode: string | undefined): boolean {
+  return (
+    sliceModeOf(mode) !== null &&
+    text.length > SLICE_MIN_CHARS &&
+    text.length <= STREAM_MIN_CHARS
+  )
+}
+
+export type SlicedSurface =
+  | { status: 'complete'; outcome?: SliceOutcome; fallback?: string }
+  | { status: 'superseded' }
+  | { status: 'failed' }
+
+/**
+ * Task 735: build the `mode` surface of the live editor from `text` in slices while `lock` holds it
+ * (shared by the open in vditor-init.ts and the deferred build below). A refused or failed sliced
+ * build falls back to the whole `setValue`; when that fails too the result is `failed` and the caller
+ * keeps the surface locked, so a partial document can never be edited or posted. `replace`: the new blocks
+ * take the place of the old ones slice by slice, for a surface the user sees (sliced-update.ts).
+ */
+export async function buildSlicedSurface(
+  text: string,
+  mode: SliceMode,
+  lock: BuildLock,
+  options: { replace?: boolean } = {},
+): Promise<SlicedSurface> {
+  const pub = window.vditor as unknown as Parameters<typeof sliceRender>[0]
+  try {
+    const outcome = await sliceRender(pub, mode, text, {
+      isCurrent: () => lock.current,
+      replace: options.replace,
+    })
+    return outcome.status === 'superseded'
+      ? { status: 'superseded' }
+      : { status: 'complete', outcome }
+  } catch (error) {
+    if (!lock.current) return { status: 'superseded' }
+    // A SliceBuildError is a planned refusal (counted in the open metrics); anything else is a fault.
+    if (!(error instanceof SliceBuildError)) reportError(error, 'sliced-build')
+    try {
+      pub.setValue(text)
+      return {
+        status: 'complete',
+        fallback: error instanceof SliceBuildError ? error.reason : 'error',
+      }
+    } catch (restoreError) {
+      reportError(restoreError, 'sliced-build-restore')
+      innerVditor()?.[mode]?.element?.setAttribute('contenteditable', 'false')
+      return { status: 'failed' }
+    }
+  }
+}
+
 // An outside change that arrived while the edit view was streaming in was kept, not applied; replay
 // it now (as vditor-init's endStream does) so the view does not stay on stale text.
-function replayDeferredHostUpdate(): void {
+export function replayDeferredHostUpdate(): void {
+  // Task 735: the host sent these for the text before that update.
+  for (const write of sessionState.deferredHostWrites.splice(0))
+    window.postMessage(write, '*')
   const deferred = sessionState.deferredHostUpdate
   sessionState.deferredHostUpdate = null
   if (deferred) window.postMessage(deferred, '*')
@@ -126,15 +198,22 @@ async function buildEditView(
 ) {
   // Build from the text the first queued toggle started from; replay then walks to the current text.
   const start = view.history[0]?.before ?? view.text
-  if (start.length > STREAM_MIN_CHARS) {
+  let lock: BuildLock | null = null
+  const sliceMode = sliceModeOf(view.mode)
+  if (sliceMode && shouldSlice(start, view.mode)) {
+    // Task 735: the same sliced build as the open; the gate stays up through the replay and seed.
+    const root = innerVditor()?.[sliceMode]?.element
+    lock = acquireBuildLock(root)
+    const built = await buildSlicedSurface(start, sliceMode, lock)
+    // Superseded: a newer init owns the editor. Failed: the partial view stays locked (as below).
+    if (built.status !== 'complete' || !lock.current) return true
+    lock.endStreaming()
+    resetHistory()
+  } else if (start.length > STREAM_MIN_CHARS) {
     // A locked partial view stays as it is: nothing is replayed, seeded or posted from it.
     const complete = await streamBuild(start, view.mode)
     if (!complete) return true
-    // The undo history starts fresh, as the small path's setValue(start, true) does.
-    // Without an Undo object (a partial host) the outer API stays the fallback.
-    const store = historyStoreOf(innerVditor())
-    if (store) store.reset()
-    else (window.vditor as any).clearStack?.()
+    resetHistory()
   } else {
     sessionState.applyingExtensionUpdate = true
     try {
@@ -146,13 +225,29 @@ async function buildEditView(
       }, 0)
     }
   }
-  for (const entry of view.history) replayCheckbox?.(entry)
-  sessionState.editSync?.invalidate()
-  sessionState.editSync?.startIncrementalSeed()
-  // Task 733: the model session holds the host text, and after the replay the DOM shows it.
-  sessionState.modelSession?.onEditDomComplete()
+  try {
+    for (const entry of view.history) replayCheckbox?.(entry)
+    sessionState.editSync?.invalidate()
+    sessionState.editSync?.startIncrementalSeed()
+    // Task 733: the model session holds the host text, and after the replay the DOM shows it.
+    sessionState.modelSession?.onEditDomComplete()
+    // Task 735: a sliced build arms no after-render entry, which gives the unit history its base.
+    if (lock) historyStoreOf(innerVditor())?.checkpoint()
+  } finally {
+    // Task 735: the view is complete; input typed during a sliced build is replayed now.
+    lock?.release()
+  }
   replayDeferredHostUpdate()
   return true
+}
+
+// The undo history starts fresh, as the small path's setValue(start, true) does.
+// Without an Undo object (a partial host) the outer API stays the fallback.
+// Task 735: the sliced open (vditor-init.ts) uses it too, so its Undo base is the complete document.
+export function resetHistory(): void {
+  const store = historyStoreOf(innerVditor())
+  if (store) store.reset()
+  else (window.vditor as any).clearStack?.()
 }
 
 /** Build the edit view once, when the user first leaves Preview. Resolves true when this call built

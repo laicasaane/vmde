@@ -4427,8 +4427,10 @@ describe('Task 580 CP3-2 key-hint removal patches', () => {
     expect(
       entryFor('/vditor/src/ts/toolbar/EditMode.ts').transform(editModeSource),
     ).toBe(
-      sourcePatches.patchBeforeEditMode(
-        sourcePatches.patchEditModeModelText(patched),
+      sourcePatches.patchEditModeSliced(
+        sourcePatches.patchBeforeEditMode(
+          sourcePatches.patchEditModeModelText(patched),
+        ),
       ),
     )
   })
@@ -6519,8 +6521,10 @@ describe('Source unit patches V-S1 to V-S4 (task 733 / 015)', () => {
     // V-S2 is chained after the key-hint patch of the same entry (task 015 section 6.4), then the
     // 036 core C2 flush hook.
     expect(chained).toBe(
-      sourcePatches.patchBeforeEditMode(
-        patch?.(sourcePatches.patchEditModeKeyHints(editModeSource)) ?? '',
+      sourcePatches.patchEditModeSliced(
+        sourcePatches.patchBeforeEditMode(
+          patch?.(sourcePatches.patchEditModeKeyHints(editModeSource)) ?? '',
+        ),
       ),
     )
   })
@@ -6826,5 +6830,124 @@ describe('patchSvCompositionEndRebuild (task 733 / 045)', () => {
       run({ __vmdeSourceCompositionEnd: () => asked.push('hook') !== 0 }, true),
     ).toEqual({ calls: [], lock: false })
     expect(asked).toEqual([])
+  })
+})
+
+// Task 735: evaluating Lute and building the editor are separate tasks.
+describe('patchLuteLoadTask (task 735)', () => {
+  const indexSource = readFileSync(
+    fileURLToPath(
+      new URL(
+        '../../media-src/node_modules/vditor/src/index.ts',
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  )
+
+  it('puts one macrotask between the Lute script and the editor construction', () => {
+    const patched = sourcePatches.patchLuteLoadTask(indexSource)
+    const entry = VDITOR_TS_PATCHES.find(({ file }) =>
+      file.test('/vditor/src/index.ts'),
+    )
+    expect(entry?.transform(indexSource)).toContain('VMDE patch, Task 735')
+    const wait = patched.indexOf('channel.port2.postMessage(null)')
+    expect(wait).toBeGreaterThan(patched.indexOf('"vditorLuteScript"'))
+    expect(wait).toBeLessThan(patched.indexOf('this.vditor.lute = setLute('))
+    expect(patched.split('new MessageChannel()')).toHaveLength(2)
+  })
+
+  it('fails on a second application and on a missing anchor', () => {
+    const { patchLuteLoadTask } = sourcePatches
+    expect(() => patchLuteLoadTask(patchLuteLoadTask(indexSource))).toThrow(
+      /already patched/,
+    )
+    expect(() => patchLuteLoadTask('')).toThrow(/patchLuteLoadTask/)
+  })
+})
+
+// Task 735: the sliced switch's hook, its prebuilt commit and the commit notice in setEditMode.
+describe('patchEditModeSliced (task 735)', () => {
+  const editModeSource = readFileSync(
+    fileURLToPath(
+      new URL(
+        '../../media-src/node_modules/vditor/src/ts/toolbar/EditMode.ts',
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  )
+  const { patchEditModeSliced, patchBeforeEditMode, patchEditModeModelText } =
+    sourcePatches
+  const base = patchBeforeEditMode(patchEditModeModelText(editModeSource))
+  const patched = patchEditModeSliced(base)
+  const body = patched.slice(
+    patched.indexOf('export const setEditMode'),
+    patched.indexOf('export class EditMode'),
+  )
+
+  it('asks __vmdeSlicedSwitch after hidePanel and preventDefault, before the text read', () => {
+    const hook = body.indexOf('__vmdeSlicedSwitch?.(vditor, type, event)')
+    expect(hook).toBeGreaterThan(body.indexOf('event.preventDefault();'))
+    expect(hook).toBeLessThan(body.indexOf('getMarkdown(vditor)'))
+    expect(body).toContain('if (vmdeSliced === true) {\n            return;')
+    // A string is this switch's text; undefined keeps V-S2 and getMarkdown.
+    expect(body).toContain('typeof vmdeSliced === "string" ? vmdeSliced :')
+    expect(body).toContain(
+      '(window as any).__vmdeModeSwitchText?.(vditor, type) ?? getMarkdown(vditor);',
+    )
+  })
+
+  it('a prebuilt commit skips the flush hook, the hook, both renders and the IR preview loop', () => {
+    expect(body).toContain(
+      'const vmdePrebuilt = (vditor as any).vmdePrebuilt === type;',
+    )
+    const guarded = (line: string) =>
+      expect(body).toMatch(
+        new RegExp(
+          `if \\(!vmdePrebuilt\\) \\{\\s*${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+        ),
+      )
+    guarded('(window as any).__vmdeBeforeEditMode?.(')
+    guarded('vditor.ir.element.innerHTML = vditor.lute.Md2VditorIRDOM(')
+    guarded(
+      `vditor.ir.element.querySelectorAll(".vditor-ir__preview[data-render='2']")`,
+    )
+    expect(body).toContain(
+      'if (vmdePrebuilt) {\n            afterRenderEvent(vditor, vmdeRenderOptions);\n        } else {\n            renderDomByMd(vditor, markdownText, vmdeRenderOptions);',
+    )
+    expect(patched).toContain(
+      'import {afterRenderEvent} from "../wysiwyg/afterRenderEvent";',
+    )
+    // The after-render pass (its Undo entry), setPadding, focus and the outline still run.
+    expect(body.split('processAfterRender(vditor, {')).toHaveLength(2)
+    expect(body).toContain('vditor[vditor.currentMode].element.focus();')
+  })
+
+  it('reports the applied switch last, on every path that switches', () => {
+    const notice = body.indexOf(
+      '(window as any).__vmdeSwitchCommitted?.(vditor, typeof event !== "string");',
+    )
+    expect(notice).toBeGreaterThan(body.indexOf('vditor.outline.toggle('))
+    expect(body.split('__vmdeSwitchCommitted')).toHaveLength(2)
+    // The same-mode early return reports nothing.
+    expect(notice).toBeGreaterThan(
+      body.indexOf(
+        'if (vditor.currentMode === type && typeof event !== "string")',
+      ),
+    )
+  })
+
+  it('compiles, is wired into the registry and fails on drift or a second application', () => {
+    expect(() => transformSync(patched, { loader: 'ts' })).not.toThrow()
+    const entry = VDITOR_TS_PATCHES.find(({ file }) =>
+      file.test('/vditor/src/ts/toolbar/EditMode.ts'),
+    )
+    expect(entry?.transform(editModeSource)).toContain('__vmdeSlicedSwitch')
+    expect(() => patchEditModeSliced(patched)).toThrow(/already patched/)
+    // Without the flush hook of patchBeforeEditMode the anchor is missing.
+    expect(() =>
+      patchEditModeSliced(patchEditModeModelText(editModeSource)),
+    ).toThrow(/patchEditModeSliced: expected 1 anchor/)
   })
 })

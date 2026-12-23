@@ -8,16 +8,29 @@ const h = vi.hoisted(() => ({
   streamRenderIR: vi.fn(),
   streamRenderSV: vi.fn(),
   replayDeferredCheckboxHistory: vi.fn(),
+  sliceRender: vi.fn(),
+  SliceBuildError: class SliceBuildError extends Error {
+    constructor(readonly reason: string) {
+      super(reason)
+    }
+  },
 }))
 vi.mock('../diagrams/stream-render', () => ({
   streamRenderIR: h.streamRenderIR,
   streamRenderSV: h.streamRenderSV,
   STREAM_MIN_CHARS: 700_000,
 }))
+// Task 735: the sliced build itself is covered by sliced-render.test.ts; here only its use.
+vi.mock('../diagrams/sliced-render', () => ({
+  sliceRender: h.sliceRender,
+  SliceBuildError: h.SliceBuildError,
+}))
 
+import { acquireBuildLock, buildLocked } from './build-gate'
 import { sessionState } from './editor-session-state'
 import {
   beginDeferredEditView,
+  shouldSlice,
   configureDeferredEditView,
   deferredEditViewPending,
   editViewReconstructing,
@@ -58,6 +71,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  // A failed sliced build keeps its lock on purpose; the next test starts unlocked.
+  acquireBuildLock(null).abandon()
 })
 
 describe('shouldOpenPreviewFirst', () => {
@@ -393,5 +408,85 @@ describe('ensureEditView', () => {
     queueDeferredCheckboxHistory(entry(before, before.replace('[ ]', '[x]')))
     await ensureEditView()
     expect(order).toEqual(['stream', 'clear', 'replay'])
+  })
+})
+
+describe('the sliced build (Task 735)', () => {
+  const sliceable = 'p\n\n'.repeat(3_000)
+
+  function slicingEditor() {
+    const element = document.createElement('pre')
+    const setValue = vi.fn()
+    ;(window as any).vditor = {
+      setValue,
+      clearStack: vi.fn(),
+      vditor: { ir: { element }, wysiwyg: { element }, sv: {} },
+    }
+    const editSync = {
+      invalidate: vi.fn(),
+      startIncrementalSeed: vi.fn(),
+      reseed: vi.fn(),
+    }
+    sessionState.editSync = editSync as never
+    const onEditDomComplete = vi.fn()
+    sessionState.modelSession = { onEditDomComplete } as never
+    return { element, setValue, editSync, onEditDomComplete }
+  }
+
+  it('slices IR and WYSIWYG text above one unit and below the stream threshold', () => {
+    expect(shouldSlice(sliceable, 'ir')).toBe(true)
+    expect(shouldSlice(sliceable, 'wysiwyg')).toBe(true)
+    expect(shouldSlice(sliceable, 'sv')).toBe(false)
+    expect(shouldSlice('short', 'ir')).toBe(false)
+    expect(shouldSlice('x'.repeat(700_001), 'ir')).toBe(false)
+  })
+
+  it('builds under the lock, then seeds, completes the model and releases the lock', async () => {
+    const { element, setValue, editSync, onEditDomComplete } = slicingEditor()
+    let lockedDuringBuild = false
+    h.sliceRender.mockImplementation(async () => {
+      lockedDuringBuild =
+        buildLocked() &&
+        sessionState.streaming &&
+        element.classList.contains('vmde-streaming')
+      return { status: 'complete', plan: 'sliced', metrics: {} }
+    })
+    let lockedAtModel = false
+    onEditDomComplete.mockImplementation(() => {
+      lockedAtModel = buildLocked() && !sessionState.streaming
+    })
+    beginDeferredEditView(sliceable, 'ir')
+    await expect(ensureEditView()).resolves.toBe(true)
+    expect(h.sliceRender.mock.calls[0][1]).toBe('ir')
+    expect(h.sliceRender.mock.calls[0][2]).toBe(sliceable)
+    expect(lockedDuringBuild).toBe(true)
+    expect(lockedAtModel).toBe(true)
+    expect(setValue).not.toHaveBeenCalled()
+    expect(editSync.startIncrementalSeed).toHaveBeenCalledTimes(1)
+    expect(buildLocked()).toBe(false)
+    expect(sessionState.streaming).toBe(false)
+    expect(element.classList.contains('vmde-streaming')).toBe(false)
+  })
+
+  it('falls back to the whole setValue when the sliced build refuses', async () => {
+    const { setValue } = slicingEditor()
+    h.sliceRender.mockRejectedValue(new h.SliceBuildError('table'))
+    beginDeferredEditView(sliceable, 'wysiwyg')
+    await expect(ensureEditView()).resolves.toBe(true)
+    expect(setValue).toHaveBeenCalledWith(sliceable)
+    expect(buildLocked()).toBe(false)
+  })
+
+  it('stays locked when the whole render fails too', async () => {
+    const { setValue, editSync } = slicingEditor()
+    h.sliceRender.mockRejectedValue(new Error('lute'))
+    setValue.mockImplementation(() => {
+      throw new Error('again')
+    })
+    beginDeferredEditView(sliceable, 'ir')
+    await expect(ensureEditView()).resolves.toBe(true)
+    expect(buildLocked()).toBe(true)
+    expect(sessionState.streaming).toBe(true)
+    expect(editSync.startIncrementalSeed).not.toHaveBeenCalled()
   })
 })

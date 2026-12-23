@@ -44,6 +44,13 @@ export function reportEditorMode(announceChange = false) {
   }
 }
 
+/** Task 735: persist and report the mode of an applied user switch. boot/finish-init.ts runs it in the
+ *  task after the switch's commit (editing/switch-events.ts), after the edit-sync notice. */
+export function persistAndReportMode() {
+  saveVditorOptions()
+  reportEditorMode(true) // status-bar label + polite announcement track the switch
+}
+
 export function handleToolbarClick() {
   document.querySelectorAll('.vditor-toolbar').forEach((toolbar) => {
     toolbar.addEventListener('click', (e) => {
@@ -67,14 +74,18 @@ export function handleToolbarClick() {
   document.addEventListener(
     'click',
     (e) => {
-      if ((e.target as HTMLElement).closest('.vditor-toolbar [data-mode]')) {
+      const choice = (e.target as HTMLElement).closest<HTMLElement>(
+        '.vditor-toolbar [data-mode]',
+      )
+      if (choice) {
         // An explicit mode choice ends the streamed-open forcing: persist what the
         // user just picked, not the pre-stream preference.
         persistModeOverride = null
-        setTimeout(() => {
-          saveVditorOptions()
-          reportEditorMode(true) // status-bar label + polite announcement track the switch
-        }, 500)
+        // Task 735: a switch persists and reports at its commit (`persistAndReportMode`), which a
+        // sliced switch reaches tasks later. The current mode's choice switches nothing and keeps
+        // the delayed save of the click (it still clears the streamed-open forcing).
+        if (choice.dataset.mode === vditor?.vditor?.currentMode)
+          setTimeout(persistAndReportMode, 500)
       }
     },
     true,

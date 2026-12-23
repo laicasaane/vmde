@@ -120,6 +120,8 @@ interface FeedSlot {
   /** Unsubscribes the slot from `feed`. */
   off: (() => void) | undefined
   readonly listeners: Set<FeedListener>
+  /** Task 735: whole changes still to be delivered, one entry per listener; see spreadWholeUnitChanges. */
+  waiting?: (() => void)[]
 }
 
 const slots = new WeakMap<Window, FeedSlot>()
@@ -147,6 +149,16 @@ function provideIn(
   slot.feed = feed
   if (!feed) return
   slot.off = feed.onUnitsChanged((change) => {
+    if (slot.waiting && change.whole && change.cause === 'build') {
+      for (const listener of slot.listeners)
+        slot.waiting.push(() => {
+          if (slot.feed === feed && slot.listeners.has(listener))
+            listener(change, feed)
+        })
+      return
+    }
+    // A later change never overtakes a waiting one.
+    drainWaiting(slot)
     // Re-read the registry: a listener added or removed during an emission takes effect next time.
     for (const listener of Array.from(slot.listeners)) listener(change, feed)
   })
@@ -167,6 +179,41 @@ function listenIn(
 /** Makes `feed` the feed of `win` (`undefined` clears it); the listeners of `onUnitFeed` follow the replacement. */
 export function provideUnitFeed(win: Window, feed: UnitFeed | undefined): void {
   provideIn(slots, win, feed)
+}
+
+/** Delivers what is waiting now, in order. */
+function drainWaiting(slot: FeedSlot): void {
+  for (let next = slot.waiting?.shift(); next; next = slot.waiting?.shift())
+    next()
+}
+
+/**
+ * Task 735: from this call on, the whole change of a model build waits instead of running every
+ * listener in the task of the build (each scans the document: together 73 ms at factor 4 and 257 ms at
+ * factor 16). The returned function delivers it, one listener at a time with `yieldIfDue` between them,
+ * and ends the waiting; it must run on every path. It resolves false when the open was superseded: the
+ * rest is then delivered at once, because it may belong to the next editor (a replaced feed's is dropped).
+ */
+export function spreadWholeUnitChanges(
+  win: Window,
+  yieldIfDue: () => Promise<boolean>,
+): () => Promise<boolean> {
+  const slot = slotIn(slots, win)
+  const queue: Array<() => void> = []
+  slot.waiting = queue
+  return async () => {
+    try {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        next()
+        if (!(await yieldIfDue())) return false
+      }
+      return true
+    } finally {
+      // Ended before the rest is delivered, so a later change goes straight to its listeners.
+      if (slot.waiting === queue) slot.waiting = undefined
+      for (let next = queue.shift(); next; next = queue.shift()) next()
+    }
+  }
 }
 
 export function unitFeedOf(win: Window): UnitFeed | undefined {

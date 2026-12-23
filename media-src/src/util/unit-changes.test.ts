@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   onUnitFeed,
   provideUnitFeed,
+  spreadWholeUnitChanges,
   type UnitFeed,
   type UnitsChange,
   unitFeedOf,
@@ -116,5 +117,69 @@ describe('unit feed registry', () => {
     expect(unitFeedOf(b.contentWindow as Window)).toBeUndefined()
     a.remove()
     b.remove()
+  })
+})
+
+// Task 735: the whole change of a model build reaches its listeners one task at a time.
+describe('spreadWholeUnitChanges', () => {
+  const build: UnitsChange = { ...change, cause: 'build', whole: true }
+  const setup = () => {
+    const win = document.createElement('iframe')
+    document.body.append(win)
+    const w = win.contentWindow as Window
+    const feed = stubFeed()
+    provideUnitFeed(w, feed)
+    const seen: string[] = []
+    onUnitFeed(w, (c) => seen.push(`a:${c.cause}`))
+    onUnitFeed(w, (c) => seen.push(`b:${c.cause}`))
+    return { w, feed, seen }
+  }
+
+  it('delivers to one listener per checkpoint, then stops waiting', async () => {
+    const { w, feed, seen } = setup()
+    const atCheckpoint: number[] = []
+    const deliver = spreadWholeUnitChanges(w, async () => {
+      atCheckpoint.push(seen.length)
+      return true
+    })
+    feed.emit(build)
+    expect(seen).toEqual([])
+    await expect(deliver()).resolves.toBe(true)
+    expect(seen).toEqual(['a:build', 'b:build'])
+    expect(atCheckpoint).toEqual([1, 2])
+    feed.emit(build)
+    expect(seen).toHaveLength(4)
+  })
+
+  it('never lets a later change overtake a waiting one', () => {
+    const { w, feed, seen } = setup()
+    spreadWholeUnitChanges(w, async () => true)
+    feed.emit(build)
+    feed.emit(change)
+    expect(seen).toEqual(['a:build', 'b:build', 'a:mutation', 'b:mutation'])
+  })
+
+  it('delivers the rest at once and stops waiting when the open was superseded', async () => {
+    const { w, feed, seen } = setup()
+    const deliver = spreadWholeUnitChanges(w, async () => false)
+    feed.emit(build)
+    await expect(deliver()).resolves.toBe(false)
+    expect(seen).toEqual(['a:build', 'b:build'])
+    feed.emit(build)
+    expect(seen).toHaveLength(4)
+  })
+
+  it('drops the change of a replaced feed and leaves the wait of a newer open alone', async () => {
+    const { w, feed, seen } = setup()
+    const older = spreadWholeUnitChanges(w, async () => true)
+    feed.emit(build)
+    const next = stubFeed()
+    provideUnitFeed(w, next)
+    const newer = spreadWholeUnitChanges(w, async () => true)
+    next.emit(build)
+    await older()
+    expect(seen).toEqual([])
+    await newer()
+    expect(seen).toEqual(['a:build', 'b:build'])
   })
 })

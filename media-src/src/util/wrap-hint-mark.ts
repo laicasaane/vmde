@@ -231,6 +231,73 @@ export function stripWrapHints(html: string): string {
 
 let filterInstalled: (() => void) | undefined
 
+interface HeldRecords {
+  records: MutationRecord[]
+  deliver: (records: MutationRecord[]) => void
+}
+type Hold = Map<MutationObserver, HeldRecords>
+/** The hold that takes new records, if any. */
+let held: Hold | undefined
+/** Every hold with undelivered records: `held` and those being delivered. */
+const holds = new Set<Hold>()
+
+const waitingFor = (observer: MutationObserver): HeldRecords | undefined => {
+  for (const hold of holds) {
+    const entry = hold.get(observer)
+    if (entry) return entry
+  }
+  return undefined
+}
+
+const dropWaiting = (observer: MutationObserver): void => {
+  for (const hold of holds) hold.delete(observer)
+}
+
+// A delivery that never settles (two observers answering each other) must not hold the rest for ever.
+const MAX_HELD_DELIVERIES = 500
+
+/**
+ * Task 735: until the returned function runs, observers created after `installWrapHintRecordFilter`
+ * get no callback. Their records are kept and then delivered once per observer, with `yieldIfDue`
+ * between observers. The sliced open holds them over the finish-init steps: each step decorates the
+ * document, and every decorator then rescanned all of it in one microtask checkpoint, again for each
+ * step (up to 420 ms at factor 16). Only for a time in which the editor refuses input. When
+ * `yieldIfDue` resolves false (the open was superseded) the rest is delivered without a pause: the
+ * hold is global, so records of the next editor's observers may be among them. As in a native
+ * delivery, a callback that throws (reported through `onError`) does not stop the others.
+ * The hold goes on during the delivery: the records that one decorator's writes cause wait for their own
+ * turn, so each full pass has its own task and runs once for all of them.
+ */
+export function holdMutationRecords(
+  onError: (error: unknown) => void,
+): (yieldIfDue: () => Promise<boolean>) => Promise<boolean> {
+  const mine: Hold = new Map()
+  held = mine
+  holds.add(mine)
+  return async (yieldIfDue) => {
+    const letThrough = () => {
+      if (held === mine) held = undefined
+    }
+    let current = true
+    let deliveries = 0
+    // A map visits the entries that are added while it is walked, so this drains what the pauses add.
+    for (const [observer, entry] of mine) {
+      mine.delete(observer)
+      if (++deliveries > MAX_HELD_DELIVERIES) letThrough()
+      try {
+        entry.deliver(entry.records)
+      } catch (error) {
+        onError(error)
+      }
+      if (current) current = await yieldIfDue()
+      if (!current) letThrough()
+    }
+    letThrough()
+    holds.delete(mine)
+    return current
+  }
+}
+
 /**
  * Make every MutationObserver created after this call blind to hint writes: its callback receives
  * the batch without the engine's own records and is not called at all when nothing else is left
@@ -248,11 +315,25 @@ export function installWrapHintRecordFilter(): () => void {
     constructor(callback: MutationCallback) {
       super(function (this: MutationObserver, records, observer) {
         const real = withoutOwnHintRecords(records)
-        if (real.length > 0) callback.call(this, real, observer)
+        if (real.length === 0) return
+        const waiting = waitingFor(observer)
+        if (waiting) waiting.records.push(...real)
+        else if (held)
+          held.set(observer, {
+            records: real,
+            deliver: (all) => callback.call(this, all, observer),
+          })
+        else callback.call(this, real, observer)
       })
     }
     takeRecords(): MutationRecord[] {
-      return withoutOwnHintRecords(super.takeRecords())
+      const waiting = waitingFor(this)?.records ?? []
+      dropWaiting(this)
+      return [...waiting, ...withoutOwnHintRecords(super.takeRecords())]
+    }
+    disconnect(): void {
+      dropWaiting(this)
+      super.disconnect()
     }
   }
   window.MutationObserver = HintBlindMutationObserver

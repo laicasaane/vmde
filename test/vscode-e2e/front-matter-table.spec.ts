@@ -295,10 +295,9 @@ test('IR: table, caret entry, copy buttons that keep the caret, and unchanged sa
     .click()
   await workbox.keyboard.press('End')
   await workbox.keyboard.type('X')
-  // Lute drops the blank line after the closing `---` on every edit, with or without a table (the
-  // empty-front-matter control shows the same), so the pre-existing write-back is pinned as it is:
-  // the front-matter block itself is byte-identical, the body changed only by the typed character.
-  const frontMatter = GOOD.slice(0, GOOD.indexOf('---\n\n') + 4)
+  // The front matter and the blank line after it (Task 742) are byte-identical; the body changed only
+  // by the typed character.
+  const frontMatter = GOOD.slice(0, GOOD.indexOf('---\n\n') + 5)
   const expectedDisk = `${frontMatter}# Heading\n\nParagraph below.X\n`
   await expect
     .poll(async () => (await hostState(evaluate, file)).text, {

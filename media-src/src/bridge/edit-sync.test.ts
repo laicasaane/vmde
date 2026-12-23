@@ -359,7 +359,8 @@ describe('createEditSync', () => {
     es.schedule()
     vi.advanceTimersByTime(250)
 
-    expect(getValue).toHaveBeenCalledTimes(1)
+    // Task 735: the rebaseline no longer serializes the new mode (its result was dropped).
+    expect(getValue).not.toHaveBeenCalled()
     expect(edits()).toHaveLength(0)
   })
 
@@ -454,7 +455,8 @@ describe('createEditSync', () => {
       es.schedule()
       clock.t = 300
       es.schedule()
-      expect(getValue).toHaveBeenCalledTimes(1)
+      // Task 735: the rebaseline serializes nothing.
+      expect(getValue).not.toHaveBeenCalled()
       expect(edits()).toHaveLength(0)
     })
 
@@ -5374,5 +5376,162 @@ describe('045 Source edit before the first preview read', () => {
         seeded ? ir.innerHTML : 'FULL SERIALIZATION',
       )
     })
+  })
+})
+
+// Task 735: the text of a sliced IR <-> WYSIWYG switch comes from a source that needs no whole
+// serialization of the old surface; null leaves the whole `getValue` to the caller.
+describe('switchText (Task 735)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.clearAllMocks()
+  })
+
+  /** A live root as the active mode element, so the proof observer can watch it. */
+  const liveRoot = (): HTMLElement => {
+    const root = document.createElement('pre')
+    root.innerHTML = '<p data-block="0">alpha</p>'
+    document.body.append(root)
+    h.activeEl = root as unknown as { textContent: string }
+    return root
+  }
+
+  it('returns the surface text while nothing changed the root, without a serialization', () => {
+    const getValue = vi.fn(() => 'SERIALIZED')
+    const { es } = boot({ mode: 'wysiwyg', getValue })
+    liveRoot()
+    es.noteSurfaceText('alpha\n')
+    expect(es.switchText()).toEqual({ text: 'alpha\n', source: 'proof' })
+    expect(getValue).not.toHaveBeenCalled()
+  })
+
+  it('knownSurfaceText reads the proof and posts nothing while typing is pending', () => {
+    const { es, edits } = boot({ mode: 'wysiwyg' })
+    liveRoot()
+    expect(es.knownSurfaceText()).toBeNull()
+    es.noteSurfaceText('alpha\n')
+    expect(es.knownSurfaceText()).toBe('alpha\n')
+    es.schedule()
+    expect(es.knownSurfaceText()).toBeNull()
+    expect(edits()).toHaveLength(0)
+  })
+
+  it('drops the proof at a content mutation, an input mark or another root', () => {
+    const { es } = boot({ mode: 'wysiwyg' })
+    const root = liveRoot()
+    es.noteSurfaceText('alpha\n')
+    root.querySelector('p')!.textContent = 'beta'
+    expect(es.switchText()).toBeNull()
+
+    es.noteSurfaceText('beta\n')
+    es.schedule()
+    expect(es.switchText()).toBeNull()
+
+    es.noteSurfaceText('beta\n')
+    liveRoot()
+    expect(es.switchText()).toBeNull()
+  })
+
+  it('keeps the proof across a write inside a rendered decoration (data-render)', () => {
+    const { es } = boot({ mode: 'wysiwyg' })
+    const root = liveRoot()
+    const overlay = document.createElement('span')
+    overlay.setAttribute('data-render', '1')
+    root.querySelector('p')!.append(overlay)
+    es.noteSurfaceText('alpha\n')
+    overlay.textContent = 'decoration'
+    expect(es.switchText()).toEqual({ text: 'alpha\n', source: 'proof' })
+  })
+
+  it('posts pending WYSIWYG typing once and takes the post as the proof', () => {
+    const getValue = vi.fn(() => 'typed\n')
+    const { es, edits } = boot({ mode: 'wysiwyg', getValue })
+    liveRoot()
+    es.markUserInput()
+    es.schedule()
+    expect(es.switchText()).toEqual({ text: 'typed\n', source: 'proof' })
+    expect(getValue).toHaveBeenCalledOnce()
+    expect(edits()).toHaveLength(1)
+  })
+
+  it('falls back to the IR incremental cache, and to null without one', () => {
+    const { es } = boot({
+      mode: 'ir',
+      blocks: 700,
+      serialize: (html) => html,
+    })
+    liveRoot()
+    expect(es.switchText()).toBeNull()
+    es.snapshotMarkdown()
+    expect(es.switchText()?.source).toBe('cache')
+  })
+
+  it('takes the model text in IR while the model owns it', () => {
+    const getValue = vi.fn(() => 'SERIALIZED')
+    const { es } = boot({
+      mode: 'ir',
+      getValue,
+      modelSession: {
+        beforeWholeTextPost: vi.fn(),
+        onModeChange: vi.fn(),
+        turnOff: vi.fn(),
+        deltaPort: () => ({
+          prepareDelta: (): PrepareResult => ({ kind: 'nothing' }),
+          epoch: () => 3,
+          awaiting: () => false,
+          hasDirty: () => false,
+          modelText: () => 'model\n',
+          rebind: vi.fn(),
+          markPublishedWhole: vi.fn(),
+          clearForms: vi.fn(),
+        }),
+        canPublishDelta: () => true,
+        ownsText: () => true,
+        onWholeTextPublished: vi.fn(),
+        recordFallback: vi.fn(),
+        markExplicitAtCaret: vi.fn(),
+      },
+    })
+    expect(es.switchText()).toEqual({ text: 'model\n', source: 'model' })
+    expect(getValue).not.toHaveBeenCalled()
+  })
+
+  it('declines during a composition and while suppressed', () => {
+    const composing = boot({ mode: 'wysiwyg', isComposing: () => true })
+    liveRoot()
+    composing.es.noteSurfaceText('alpha\n')
+    expect(composing.es.switchText()).toBeNull()
+    const suppressed = boot({ mode: 'wysiwyg', suppressed: true })
+    liveRoot()
+    suppressed.es.noteSurfaceText('alpha\n')
+    expect(suppressed.es.switchText()).toBeNull()
+  })
+
+  it('the mode-switch rebaseline serializes nothing and the next IR read rebaselines the cache', () => {
+    let mode = 'wysiwyg'
+    const getValue = vi.fn(() => 'MD')
+    const serialize = vi.fn((html: string) => html)
+    const { es, edits } = boot({
+      mode: 'wysiwyg',
+      blocks: 700,
+      getValue,
+      serialize,
+    })
+    ;(window.vditor as any).getCurrentMode = () => mode
+    es.schedule()
+    vi.advanceTimersByTime(250)
+    expect(edits()).toHaveLength(1)
+    getValue.mockClear()
+    mode = 'ir'
+    es.noteModeSwitch()
+    expect(getValue).not.toHaveBeenCalled()
+    expect(serialize).not.toHaveBeenCalled()
+    // No cache baseline yet, so the history reader takes the whole read once.
+    expect(es.switchText()).toBeNull()
+    es.snapshotMarkdown()
+    expect(es.switchText()?.source).toBe('cache')
   })
 })
