@@ -1,5 +1,7 @@
 # Task 717 — structural-selection: Escape keeps the expanded target (`structural-selection.spec.ts:198`)
 
+> **Review note 2026-12-23 (backlog review):** Not re-run in this review. Two later commits changed nearby Escape behavior (Task 716 and Task 733). Run the spec once before any work; Task 748 touches the same key.
+
 **Status:** planned (2026-11-09). Found during Task 714.
 **Origin:** Task 714 guard runs in real VS Code.
 **Severity:** medium (estimated). The full real-VS-Code suite stays red on this case, so new regressions in structural selection are harder to see.

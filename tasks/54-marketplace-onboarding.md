@@ -1,5 +1,7 @@
 # Task 54 — Marketplace onboarding (editorAssociations docs + walkthrough)
 
+> **Review note 2026-12-23 (backlog review):** The text below cites a key chord and a setting that no longer exist. Re-check each step against `package.json` before starting. The need is larger since 1.4.0, because the identity change requires a reinstall and re-selecting the editor.
+
 **Status:** planned (do near a Marketplace release)
 
 ## Problem

@@ -1,5 +1,7 @@
 # Task 283 — Local video/audio embeds: fix the insert pipeline (render already works)
 
+> **Review note 2026-12-23 (backlog review):** Part delivered. Ordinary dropped files already become a plain link (commit 1f7d79db, Tasks 435 and 543). What remains: audio and video entries in `EMBED_BY_EXT` (`media-src/src/clipboard/upload-handler.ts`), which has only `.wav`.
+
 **Status:** planned · **Impact:** 🟡 med · **Origin:** task 192 §10 probe (fell through the 239-269 batch; re-flagged by §11)
 
 ## Problem

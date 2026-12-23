@@ -1,5 +1,7 @@
 # Task 277 — Paste-image filename template + confirm prompt
 
+> **Review note 2026-12-23 (backlog review):** Scope reduced. File-name templates already work through `markdown.copyFiles.destination` variables (`src/platform/copy-files-destination.ts`). What remains: the confirm-name prompt and counter-based dedupe. File and line references below are out of date.
+
 **Status:** planned · **Impact:** 🟡 med (mushan Paste Image class, ~715K installs) · **Origin:** task 192 §11
 
 ## Problem

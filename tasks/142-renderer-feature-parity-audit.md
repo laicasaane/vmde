@@ -1,5 +1,7 @@
 # Task 142 — Diagram renderer feature-parity audit (hub + verify-first matrix)
 
+> **Review note 2026-12-23 (backlog review):** The engine versions in the matrix are out of date (Mermaid is 12.4.1). Six verify-first boxes are still open.
+
 > **Status:** 🔎 audit / ongoing — created 2026-06-24. The single entry point for "do our diagram
 > renderers support all the engine's features?". Holds the matrix + the **verify-first** list so we
 > don't spawn speculative tasks for things that may already work. Confirmed gaps get reconciled into

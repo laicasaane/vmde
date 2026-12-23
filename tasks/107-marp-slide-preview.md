@@ -1,5 +1,7 @@
 # Task 107 — Marp slide preview (split deck + slide-card editor overlay)
 
+> **Review note 2026-12-23 (backlog review):** Overlaps Task 260 (presentation mode for plain Markdown): both need the same slide machinery. Decide one presentation design before building either. Only a design commit exists for Phase 1 (`4afdf7cf`); no implementation is on any branch.
+
 > **Status:** 🔵 planned (2026-06-11). Design from brainstorming session. **Phase 1 only**
 > (this file): live read-only Marp deck in a right split panel + per-slide "card" overlay in the
 > IR/WYSIWYG editor. **No export, no PDF/PPTX, no per-slide WYSIWYG editing, no math** — those are

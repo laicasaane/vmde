@@ -1,5 +1,7 @@
 # Task 260 — Presentation mode for PLAIN markdown (HackMD-style)
 
+> **Review note 2026-12-23 (backlog review):** Overlaps Task 107 (Marp slide preview): both need the same slide machinery. Decide one presentation design before building either.
+
 **Status:** planned · **Impact:** ⚪ low-med · **Delta vs:** task 107 (Marp) · **Origin:** task 192 §10
 
 ## Problem

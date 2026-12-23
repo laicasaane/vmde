@@ -1,5 +1,7 @@
 # Task 81 — Verify the Marketplace publisher via domain
 
+> **Review note 2026-12-23 (backlog review):** The publisher name in the text below is out of date; `package.json` holds the current publisher. The domain verification itself is still open and is an Owner action outside the repository.
+
 **Status:** TODO (optional trust polish; do when a domain is available)
 
 > **Source:** post-1.0.0 publish follow-up (publisher `spiochacz` is live but unverified).

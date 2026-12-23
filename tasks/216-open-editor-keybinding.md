@@ -1,5 +1,7 @@
 # Task 216 — Keybinding + palette entry to open VMDE
 
+> **Review note 2026-12-23 (backlog review):** Scope reduced. The default key chord conflicts with the shortcut policy of Task 580 (a command without a VS Code equivalent ships without a default key), and the chord named below no longer exists. What remains: show `vmde.openEditor` in the Command Palette (it is still hidden with `when: false`) and update the README.
+
 **Status:** planned · **Impact:** ⚪ low, cheap win · **Origin:** task 192 §5
 
 ## Problem

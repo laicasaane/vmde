@@ -1,5 +1,7 @@
 # Task: TOC / outline in the secondary sidebar
 
+> **Review note 2026-12-23 (backlog review):** Needs an Owner decision before any work: a native "Markdown Outline" tree view (Explorer, Task 78) and the in-editor outline both ship already, and this task itself says not to ship competing outlines. Jev judgment was split (keep 0.64, remove 0.27).
+
 > **Source:** vMark VS Code stable-API audit (secondary-sidebar outline)
 > **Value / Risk:** 🟡 navigation feature / medium
 > **Engines:** ⚠️ `^1.106` (`viewsContainers.secondarySidebar`) — free under the

@@ -1,5 +1,7 @@
 # Task 733 — Edit and Undo/Redo latency on large table-heavy files
 
+> **Review note 2026-12-23 (backlog review):** Steps 7 and 9 of the second family are ticked from their commits. The family index also records steps 10 and 11 as done with open warnings and step 12 as superseded by later measurement runs; confirm those three before ticking them. Open follow-ups, not yet named in this record: Source units, WYSIWYG units (second attempt), the Enter boundary no-break space, replay recovery hardening, replay latency at factor 4, the factor-16 floor, loose-list replay, and Copy, Cut and Save cost. Related new tasks: 735 (open, reload, mode switch), 737 (the remaining exact actions), 740 (regression tier). Two cheap fixes found in the review belong here: Source mode clones the whole editor per post (`bridge/edit-sync.ts`, `editing/id-insertion.ts`), and the host normalizes and splices the whole text per delta (`src/writeback/delta-writer.ts`).
+
 **Status:** in progress (2026-11-23). Frozen release core done: exact Undo after Replace All in IR, with the editor owning the Undo and Redo keys (commit `c6d351e8`). Follow-up work continues in a lower-priority backlog.
 **Origin:** Owner report, 2026-11-10.
 **Severity:** high. Every editing operation, Undo and Redo on the Owner's 67 KB table-heavy document takes 100 to 570 ms, 2 to 11 times the Owner's 50 ms ceiling.
@@ -92,9 +94,9 @@ After this family, typing letters in IR is expected at or under the 50 ms ceilin
 - [x] 4. Unit history with sequenced history deltas; the host proves an Undo by the predicted text (S6b).
 - [x] 5. Model change feed for consumers; freeze of the editor-root observers.
 - [x] 6. Line and offset consumers on model units (source-block index while typing, diff markers, cursor line, outline).
-- [ ] 7. Table chrome measures changed cells only.
+- [x] 7. Table chrome measures changed cells only. (commit `17d130ad`)
 - [x] 8. Decorators and whole-root observers on changed units.
-- [ ] 9. Edit-path scans and the Enter boundary without whole-document reads.
+- [x] 9. Edit-path scans and the Enter boundary without whole-document reads. (commit `d1772882`)
 - [ ] 10. Exact actions and host updates applied per unit; the exact post as a delta (S8).
 - [ ] 11. Item-level list structure edits.
 - [ ] 12. Acceptance checkpoint at factors 1, 4 and 16.

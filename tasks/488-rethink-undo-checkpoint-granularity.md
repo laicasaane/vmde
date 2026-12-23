@@ -1,5 +1,7 @@
 # 488 — Rethink the undo algorithm: semantic checkpoints instead of a fixed 800 ms timer
 
+> **Review note 2026-12-23 (backlog review):** Premise partly out of date. For IR the unit history engine of Task 733 (`media-src/src/editing/unit-history.ts`) replaced the whole-document diff, so the cost half is covered there. What remains is the design of semantic Undo boundaries; re-scope before starting.
+
 Status: **not started — analysis / design only.** Deliberately NOT implemented; this file records the
 problem and the questions to answer before anyone writes code.
 

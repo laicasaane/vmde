@@ -1,5 +1,7 @@
 # Task 53 — Export HTML / Markdown
 
+> **Review note 2026-12-23 (backlog review):** File references below are out of date: the host handlers are in `src/session/editor-session.ts` and the toolbar is `media-src/src/chrome/toolbar.ts`. The gap is unchanged: the host handles `copy-html` and `copy-markdown`, but no webview code sends them.
+
 **Status:** planned
 
 ## Problem

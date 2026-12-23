@@ -1,5 +1,7 @@
 # Task 203 — Fix `[[note#heading]]` / `[[note^block]]` (broken, not missing)
 
+> **Review note 2026-12-23 (backlog review):** File references below are out of date: the parser is `src/shared/wiki-core.ts` and the wiki host code is `src/wiki/wiki.ts`. The shared slugger from Task 243 now exists (`src/shared/heading-slug.ts`); reuse it.
+
 **Status:** planned — BUG · **Impact:** 🔴 high (worse than unsupported) · **Origin:** task 192 §3
 
 ## Problem

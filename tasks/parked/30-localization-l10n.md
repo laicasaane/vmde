@@ -1,5 +1,7 @@
 # Task: Localization (vscode.l10n + package.nls.json)
 
+> **Review note 2026-12-23 (backlog review):** Phase 0 below (one locale source for the webview UI strings) is now Task 751 in the active backlog. The remaining phases stay parked.
+
 > **Status:** ⏸ Parked (2026-05-31) — EXCEPT Phase 0 below (added 2026-07-03), which is a
 > small actionable hygiene fix independent of the parked scope. Unblocked (engines floor
 > already `^1.110`), but deferred by decision — broad string churn that only pays off if a
