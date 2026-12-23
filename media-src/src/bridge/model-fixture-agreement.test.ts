@@ -69,6 +69,7 @@ describe('the model against the host write-back on tableHeavyMarkdown(1)', () =>
         host = written
         model.rebind(host)
       }
-    })
+      // Whole-fixture serializations per letter: 1.4 s alone, 5.2 s in the full coverage run.
+    }, 30_000)
   }
 })

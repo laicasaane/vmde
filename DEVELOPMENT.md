@@ -594,8 +594,8 @@ The trigger domains are intentionally disjoint. Both pipelines use Node 24 so th
 uses the bulk advisory endpoint without the retired legacy fallback. The root install retains
 platform-specific optional dependencies required by native build and test tooling, while both
 workspace installs disable their automatic audit because the explicit release audit follows.
-The pipelines then run the release audits and unit tests, package one explicitly named VSIX, verify
-its archive metadata, retain that file as an Azure Pipeline Artifact, and publish the exact same path
+The pipelines then run the release audits and unit tests, package one explicitly named VSIX, check the
+bundle-size and startup-cost budgets of that build, verify its archive metadata, retain that file as an Azure Pipeline Artifact, and publish the exact same path
 to the Visual Studio Marketplace. Preview runs derive `X.(Y+1).$(Build.BuildId)` from the checked-in
 even-minor production baseline `X.Y.Z` and pass `--pre-release` to both VSCE operations. Production
 tags have no `v` prefix; the pipeline requires exact tag/package/lock equality, an even minor number,

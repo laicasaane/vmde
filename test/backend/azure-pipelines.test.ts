@@ -491,6 +491,8 @@ describe('Azure Marketplace pipeline contracts', () => {
       'Run unit tests',
       'Derive disposable preview version',
       'Package prerelease VSIX',
+      'Check bundle-size budget',
+      'Check startup-cost budget',
       'Verify prerelease archive metadata',
       'Publish preview VSIX artifact',
       'Publish preview VSIX to Marketplace',
@@ -509,9 +511,28 @@ describe('Azure Marketplace pipeline contracts', () => {
       'Audit D2 Go call graph',
       'Run unit tests',
       'Package production VSIX',
+      'Check bundle-size budget',
+      'Check startup-cost budget',
       'Verify production archive metadata',
       'Publish production VSIX artifact',
       'Publish production VSIX to Marketplace',
+    ])
+  })
+
+  // Task 736: both budget gates run on the packaged build, right after packaging and before any
+  // verification or publication step.
+  it.each([
+    ['preview.yml', 'Package prerelease VSIX'],
+    ['release.yml', 'Package production VSIX'],
+  ])('%s runs both budget gates right after %s', (file, packageStep) => {
+    const all = steps(pipeline(file).yaml)
+    const at = all.findIndex((step) => step.displayName === packageStep)
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(
+      all.slice(at + 1, at + 3).map((step) => [step.displayName, step.script]),
+    ).toEqual([
+      ['Check bundle-size budget', 'npm run check:bundle-size'],
+      ['Check startup-cost budget', 'npm run check:startup-cost'],
     ])
   })
 

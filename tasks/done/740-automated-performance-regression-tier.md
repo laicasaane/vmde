@@ -17,9 +17,9 @@
 
 The Owner stated on 2026-12-23 that 50 ms is a design goal that pushes for fast designs, not a pass/fail limit, and that the working targets are to be decided with Jev. This scheme was chosen with `jev_decide` (probability 0.99) over a flat 50 ms limit, a flat 100 ms limit, a flat 200 ms limit at the 95th percentile, and a relative-to-baseline rule. The numbers inside the scheme are a first setting; change them here, with a measured reason.
 
-50 ms stays the design goal for every class. The limits are the pass/fail values, measured as the median of 3 runs per probe row. Size factor 1 is the 67 KB table-heavy document of Task 733.
+50 ms stays the design goal for every class. The limits are the pass/fail values, measured as the median of 3 runs per probe row. Size factor 1 is the generated table-heavy document of Task 733 (`tableHeavyMarkdown(1)`): 13.7 KB, two tables with 130 and 65 rows; factor 4 is 51 KB and factor 16 is 209 KB. (Corrected 2026-12-23: this text named 67 KB, 270 KB and 1 MB, which are not the sizes of the fixture.)
 
-| Class | Operations | Limit up to factor 4 (about 270 KB) | Limit at factor 16 (about 1 MB) |
+| Class | Operations | Limit up to factor 4 (51 KB) | Limit at factor 16 (209 KB) |
 | --- | --- | --- | --- |
 | 1. Continuous input | typed character, Backspace, caret move, selection change, pointer move | 50 ms | 100 ms |
 | 2. Block-scoped edit | Enter, small paste, Undo or Redo of a local edit, table or block action, format toggle | 100 ms | 200 ms |

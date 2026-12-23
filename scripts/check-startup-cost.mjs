@@ -64,8 +64,13 @@ const META = new URL('../media/dist/main.meta.json', import.meta.url)
 // renderer input moved eager, and the largest-module ceiling is unchanged.
 // Raised 293→294 for task 267's single four-value workbench-theme helper; palette translations reuse
 // existing modules and no dependency or renderer input moved eager.
-const MAX_EAGER_MODULES = 294
-const MAX_LARGEST_MODULE_KB = 34
+// Raised 294→437 for Task 736: 433 modules measured, Vditor and product code, no engine. 4 modules
+// (1%) of headroom: a dependency cluster of a dozen modules still fails. The evaluation time these
+// modules stand for is now measured directly (test/vscode-e2e/open-eval-probe.spec.ts, 7 to 8 ms).
+const MAX_EAGER_MODULES = 437
+// Raised 34→60 for Task 736: `bridge/model-session.ts` (Task 733's per-editor text model, needed at
+// every open) measures 55.7 KB. An engine bundled as one module is far larger.
+const MAX_LARGEST_MODULE_KB = 60
 
 let meta
 try {

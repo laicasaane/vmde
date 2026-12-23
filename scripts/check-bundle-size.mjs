@@ -119,7 +119,14 @@ const BUDGETS = [
     // The measured build is 605.3 decimal KB; no engine, dependency, or lazy boundary moved eager.
     // Raised 606→608 for Task 541's caret/selection repair and final editor-normalization guards.
     // The measured build is 607.7 decimal KB; all growth is local editor glue, with no eager engine.
-    608,
+    // Raised 608→1446 for Task 736. Nothing enforced this gate outside pull requests, and the bundle
+    // had grown to 1432 KB, mostly Task 733's text model and unit code; `main.meta.json` shows no
+    // engine. Measured in the real webview, evaluating the whole bundle takes 7 to 8 ms per open
+    // (median; up to 115 ms for the first open of a VS Code window, before V8 has cached its code). Splitting the
+    // explicit commands into a lazy chunk saved 4% with no clear gain on opening, so it was not
+    // kept. 14 KB (1%) of headroom is far too little to hide an engine. The release and preview
+    // pipelines now run this gate on the build they package.
+    1446,
     'eager webview bundle — glue ONLY, every engine must lazy-load (addScript/fetch)',
   ],
   [
