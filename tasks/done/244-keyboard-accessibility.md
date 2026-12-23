@@ -3,7 +3,7 @@
 **Status:** ✅ **CLOSED (2026-08-28, Project Owner-directed reconciliation)** — every original
 requirement has a shipped or explicitly accepted residual disposition below. · **Impact:** 🔴 high
 (keyboard/motor-impaired + power users) ·
-**Origin:** [task 192 §10](../192-feature-gap-audit.md)
+**Origin:** [task 192 §10](192-feature-gap-audit.md)
 
 ## Closure reconciliation
 

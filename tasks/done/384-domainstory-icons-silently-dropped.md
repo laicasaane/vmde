@@ -44,7 +44,7 @@ longer needs to say anything.
 >
 > So the surgical fix is to inject the two `$…_IconColor` globals (theme foreground, dark themes
 > only) ahead of the `!include`, NOT a pixel-remap pass and NOT `PUML_MODE`. That makes this
-> **independent of** [task 383](../383-kubernetes-sprites-inverted-on-dark.md)'s still-open kubernetes
+> **independent of** [task 383](383-kubernetes-sprites-inverted-on-dark.md)'s still-open kubernetes
 > badge, which really does need a pixel pass (its sprite is opaque and inverted, with no source-level
 > colour hook).
 >

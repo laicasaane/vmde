@@ -53,7 +53,7 @@ LaTeX macro coverage are not guaranteed identical to GitHub.
 | Dollar inline and dollar-dollar block math | Present | Probe emits math nodes; existing KaTeX renderer. Additional GitHub delimiters/layout gaps are Tasks 551/552. |
 | Mermaid, GeoJSON, TopoJSON, ASCII STL fences | Present | Existing diagram adapters; completed Tasks 99 and `100-ascii-stl-3d`. No new syntax tasks needed. |
 | Details/summary | Present | Completed Tasks 257, 533 and 545; open/closed behavior already has task ownership. |
-| Heading fragment links | Implementation present; tracker header stale | [243](../tasks/243-anchor-links-heading-ids.md) still says planned, but `same-doc-anchor.ts`, shared slugger and its own later notes show implementation. Non-heading HTML named anchors are a distinct gap, Task 556. |
+| Heading fragment links | Implementation present; tracker header stale | [243](../tasks/done/243-anchor-links-heading-ids.md) still says planned, but `same-doc-anchor.ts`, shared slugger and its own later notes show implementation. Non-heading HTML named anchors are a distinct gap, Task 556. |
 
 The basic-formatting and raw-HTML findings concern semantic presentation in visual editing,
 not a claim that the engine cannot parse those constructs. Generic HTML, obscure delimiter

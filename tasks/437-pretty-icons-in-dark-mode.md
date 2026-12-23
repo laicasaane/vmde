@@ -46,7 +46,7 @@ entirely on the compensation — measured across all ten, screenshots in `tmp/ic
 
 | # | symptom | why it resists the current tools |
 |---|---|---|
-| 1 | **`kubernetes` sprite set renders as a light sticker** ([383](383-kubernetes-sprites-inverted-on-dark.md), open) | the artwork is essentially opaque (<1% transparent) AND inverted — border at full ink, interior at level 9. `backSprites` fills holes; there are none. Needs a luminance/alpha REMAP (light margin → transparent, mid body → badge colour, translucent glyph → light ink) — a new pass, and exactly the kind of pixel heuristic the direction above pushes back on. `skinparam`/`<style>`/font-colour injection was proven to have ZERO effect on the baked pixels (4 rendered variants). |
+| 1 | **`kubernetes` sprite set renders as a light sticker** ([383](done/383-kubernetes-sprites-inverted-on-dark.md), open) | the artwork is essentially opaque (<1% transparent) AND inverted — border at full ink, interior at level 9. `backSprites` fills holes; there are none. Needs a luminance/alpha REMAP (light margin → transparent, mid body → badge colour, translucent glyph → light ink) — a new pass, and exactly the kind of pixel heuristic the direction above pushes back on. `skinparam`/`<style>`/font-colour injection was proven to have ZERO effect on the baked pixels (4 rendered variants). |
 | 2 | **`domainstory`'s step badge** | with the mode set, the library reverses its own identity cyan `#66FCF1` → `#99030E`; at that luminance the pill effectively disappears and only the red `(1)` numeral reads. Accepted 2026-07-28 as the author's choice ("leave it"), recorded here because it is the one visible cost of the mode injection. |
 | 3 | **`cloudogu` icon tiles are white squares** | the artwork is opaque white-background PNG on the library's saturated blue card — nothing for the hole-filler to do, and the card is an identity colour we never touch. |
 | 4 | **`edgy`'s black `supports` label** | the library draws its own pastel cards and a black edge label; the label sits on the PAGE, not on a card, so it stays dark ink on a dark page. |
@@ -69,7 +69,7 @@ Not decided, listed so the next session does not re-derive them:
 
 ## Related
 
-[382 — sprite backing](done/382-plantuml-stdlib-unreadable-on-dark.md) · [383 — kubernetes sprites inverted](383-kubernetes-sprites-inverted-on-dark.md) (open half) ·
+[382 — sprite backing](done/382-plantuml-stdlib-unreadable-on-dark.md) · [383 — kubernetes sprites inverted](done/383-kubernetes-sprites-inverted-on-dark.md) (open half) ·
 [384 — domainstory icons](done/384-domainstory-icons-silently-dropped.md) (done, incl. the mode injection) ·
 [354 — vendored stdlib libraries](done/354-plantuml-stdlib-more-libs.md)
 
