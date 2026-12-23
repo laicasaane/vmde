@@ -1,0 +1,504 @@
+{
+  "counters": {
+    "table / first pointer move": {},
+    "paragraph / selection change": {},
+    "paragraph / type 80 ms": {},
+    "paragraph / type 300 ms": {},
+    "paragraph / backspace": {},
+    "paragraph / enter": {},
+    "paragraph / paste": {},
+    "paragraph / undo": {},
+    "paragraph / redo": {},
+    "table cell / type 80 ms": {},
+    "table cell / type 300 ms": {},
+    "table cell / backspace": {},
+    "table cell / enter": {},
+    "table cell / paste": {},
+    "table cell / undo": {},
+    "table cell / redo": {},
+    "list item / type 80 ms": {},
+    "list item / type 300 ms": {},
+    "list item / backspace": {},
+    "list item / enter": {
+      "luteList": 1
+    },
+    "list item / paste": {},
+    "list item / undo": {},
+    "list item / redo": {},
+    "code block / type 80 ms": {},
+    "code block / type 300 ms": {},
+    "code block / backspace": {},
+    "code block / enter": {},
+    "code block / paste": {},
+    "code block / undo": {},
+    "code block / redo": {},
+    "paragraph / first block action": {},
+    "document / open": {},
+    "document / select all and copy": {
+      "fullGetValue": 1,
+      "luteDocument": 2,
+      "rootInnerHtmlRead": 1
+    },
+    "widget / find query": {},
+    "document / replace all": {
+      "fullGetValue": 3,
+      "luteDocument": 23,
+      "luteTable": 12,
+      "luteBlock": 6,
+      "rootInnerHtmlRead": 5
+    },
+    "document / undo replace all": {},
+    "insert row below / table action": {},
+    "document / save": {},
+    "IR to WYSIWYG / mode switch": {
+      "fullGetValue": 1,
+      "luteDocument": 2,
+      "rootClone": 1,
+      "rootInnerHtmlRead": 3
+    },
+    "WYSIWYG to IR / mode switch": {
+      "fullGetValue": 1,
+      "luteDocument": 3,
+      "rootClone": 1,
+      "rootInnerHtmlRead": 3
+    }
+  },
+  "profiles": {
+    "local": {
+      "exceptions": [
+        {
+          "row": "document / open",
+          "metric": "longTaskMaxMs",
+          "task": "735",
+          "reason": "the whole document is rendered in one task"
+        },
+        {
+          "row": "IR to WYSIWYG / mode switch",
+          "metric": "longTaskMaxMs",
+          "task": "735",
+          "reason": "the whole document is rendered in one task"
+        },
+        {
+          "row": "WYSIWYG to IR / mode switch",
+          "metric": "longTaskMaxMs",
+          "task": "735",
+          "reason": "the whole document is rendered in one task"
+        },
+        {
+          "row": "document / select all and copy",
+          "metric": "longTaskMaxMs",
+          "task": "737",
+          "reason": "the whole document is serialized in one task"
+        },
+        {
+          "row": "document / replace all",
+          "metric": "longTaskMaxMs",
+          "task": "737",
+          "reason": "the whole document is rendered in one task"
+        }
+      ],
+      "rows": {
+        "table / first pointer move": {
+          "responseMs": {
+            "median": 16,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / selection change": {
+          "responseMs": {
+            "median": 24,
+            "spread": 16
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / type 80 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / type 300 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / backspace": {
+          "responseMs": {
+            "median": 16,
+            "spread": 16
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / enter": {
+          "responseMs": {
+            "median": 32,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / paste": {
+          "responseMs": {
+            "median": 24,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / undo": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / redo": {
+          "responseMs": {
+            "median": 32,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / type 80 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / type 300 ms": {
+          "responseMs": {
+            "median": 32,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / backspace": {
+          "responseMs": {
+            "median": 32,
+            "spread": 16
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / enter": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / paste": {
+          "responseMs": {
+            "median": 24,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / undo": {
+          "responseMs": {
+            "median": 48,
+            "spread": 16
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "table cell / redo": {
+          "responseMs": {
+            "median": 56,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / type 80 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / type 300 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / backspace": {
+          "responseMs": {
+            "median": 16,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / enter": {
+          "responseMs": {
+            "median": 48,
+            "spread": 16
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / paste": {
+          "responseMs": {
+            "median": 30,
+            "spread": 4
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / undo": {
+          "responseMs": {
+            "median": 32,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "list item / redo": {
+          "responseMs": {
+            "median": 16,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / type 80 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / type 300 ms": {
+          "responseMs": {
+            "median": 24,
+            "spread": 16
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / backspace": {
+          "responseMs": {
+            "median": 40,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / enter": {
+          "responseMs": {
+            "median": 32,
+            "spread": 0
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / paste": {
+          "responseMs": {
+            "median": 26,
+            "spread": 10
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / undo": {
+          "responseMs": {
+            "median": 32,
+            "spread": 24
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "code block / redo": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "paragraph / first block action": {
+          "responseMs": {
+            "median": 24,
+            "spread": 5
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "document / open": {
+          "longTaskMaxMs": {
+            "median": 589,
+            "spread": 104
+          },
+          "totalMs": {
+            "median": 1850,
+            "spread": 739
+          }
+        },
+        "document / select all and copy": {
+          "longTaskMaxMs": {
+            "median": 120,
+            "spread": 12
+          },
+          "totalMs": {
+            "median": 365,
+            "spread": 56
+          }
+        },
+        "widget / find query": {
+          "responseMs": {
+            "median": 24,
+            "spread": 8
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "document / replace all": {
+          "longTaskMaxMs": {
+            "median": 585,
+            "spread": 104
+          },
+          "totalMs": {
+            "median": 847,
+            "spread": 181
+          }
+        },
+        "document / undo replace all": {
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          },
+          "totalMs": {
+            "median": 43,
+            "spread": 18
+          }
+        },
+        "insert row below / table action": {
+          "responseMs": {
+            "median": 52,
+            "spread": 11
+          },
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          }
+        },
+        "document / save": {
+          "longTaskMaxMs": {
+            "median": 0,
+            "spread": 0
+          },
+          "totalMs": {
+            "median": 243,
+            "spread": 35
+          }
+        },
+        "IR to WYSIWYG / mode switch": {
+          "longTaskMaxMs": {
+            "median": 345,
+            "spread": 46
+          },
+          "totalMs": {
+            "median": 613,
+            "spread": 72
+          }
+        },
+        "WYSIWYG to IR / mode switch": {
+          "longTaskMaxMs": {
+            "median": 383,
+            "spread": 66
+          },
+          "totalMs": {
+            "median": 613,
+            "spread": 58
+          }
+        }
+      }
+    }
+  }
+}

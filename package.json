@@ -1859,6 +1859,7 @@
     "test:vscode:fast": "npm --prefix test/vscode-e2e run test:fast",
     "test:vscode:visual": "npm --prefix test/vscode-e2e run test:visual --",
     "test:vscode:smoke": "npm --prefix test/vscode-e2e run test:smoke",
+    "test:perf": "node scripts/perf-tier.mjs",
     "watch": "node build.mjs watch",
     "start": "node build.mjs watch",
     "test": "vitest run --config test/vitest.config.mts",

@@ -60,6 +60,7 @@ jobs:
 
       # The suite loads dist/ + media/ via extensionDevelopmentPath, so build first.
       - name: Build
+        id: build
         run: node build.mjs
 
       # Cache the downloaded VS Code (keyed by the pinned version) so it downloads once.
@@ -83,3 +84,20 @@ jobs:
       # Electron needs a display; xvfb-run provides a headless one (no GUI windows).
       - name: Real-VS-Code suite (xvfb)
         run: xvfb-run -a npm run test:vscode
+
+      # Task 740: the latency limits and baselines. Same job, after the suite, so it never measures
+      # beside another real-VS-Code run; it runs after a red suite too, because the two are unrelated.
+      - name: Performance tier (xvfb)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: xvfb-run -a npm run test:perf
+        env:
+          VMDE_PERF_PROFILE: github
+
+      # Also the source of the `github` baseline: see "Performance tier" in DEVELOPMENT.md.
+      - name: Keep the performance results
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-tier
+          path: tmp/perf-tier/
+          if-no-files-found: warn

@@ -33,6 +33,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -50,6 +51,23 @@ function staleLock(pid) {
     return false
   } catch {
     return true
+  }
+}
+
+// Task 740: a performance-tier run holds this one for the whole machine, so no other checkout starts
+// a run beside its measurements either. The tier itself passes, by naming its own process.
+const PERF_LOCK = path.join(tmpdir(), 'vmde-perf-tier.lock')
+if (existsSync(PERF_LOCK)) {
+  const owner = Number.parseInt(readFileSync(PERF_LOCK, 'utf8').trim(), 10)
+  if (
+    Number.isFinite(owner) &&
+    String(owner) !== process.env.VMDE_PERF_TIER_PID &&
+    !staleLock(owner)
+  ) {
+    console.error(
+      `[e2e-lock] The performance tier is measuring on this machine (pid ${owner}). Wait for it.`,
+    )
+    process.exit(1)
   }
 }
 

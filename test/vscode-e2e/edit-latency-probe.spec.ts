@@ -1,6 +1,17 @@
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'vscode-test-playwright'
+import {
+  failedStep,
+  listenLatency,
+  observeLatency,
+  readCounters,
+  resetCounters,
+  takeLatency,
+  writeTierRun,
+  type FailedStep,
+  type LatencyRow,
+} from './helpers/latency-rows'
 import { tableHeavyMarkdown } from './table-heavy-markdown'
 import { waitForE2EReadiness, wf } from './webview-helpers'
 
@@ -12,9 +23,9 @@ import { waitForE2EReadiness, wf } from './webview-helpers'
 //   - keydown to the second animation frame after it (second column, kept from the first version).
 // Input: VMDE_PERF_FILE (a document, never committed) or VMDE_PERF_FACTOR (1, 4, 16; synthetic
 // fixture). VMDE_PROFILE=<dir> adds a CPU profile per profiled operation, plus per row `metrics`
-// (CDP Performance.getMetrics differences, milliseconds) and `counters` (the webview's
-// `__vmdeEditCounters`, numbers only). VMDE_PERF_OUT=<path> gets the
-// same JSON as the `EDIT-LATENCY` line. The JSON holds operation names, places and numbers only,
+// (CDP Performance.getMetrics differences, milliseconds). Every row holds `counters` (the webview's
+// `__vmdeEditCounters`, numbers only). VMDE_PERF_DIR is how the performance tier (Task 740,
+// scripts/perf-tier.mjs) collects and judges the rows. VMDE_PERF_OUT=<path> gets the same JSON as the `EDIT-LATENCY` line. The JSON holds operation names, places and numbers only,
 // never document text. @probe: excluded from the default run.
 // VMDE_PERF_MODE=wysiwyg (task 733 / 013): switch to WYSIWYG after the open and measure the same rows
 // there; unset (or `ir`) keeps the IR rows unchanged.
@@ -24,7 +35,6 @@ import { waitForE2EReadiness, wf } from './webview-helpers'
 
 type Frame = ReturnType<typeof wf>
 
-const EVENT_THRESHOLD_MS = 16
 const GATE_MS = 50
 const LETTERS = 'abcdefghij'
 
@@ -78,22 +88,9 @@ const PLACES = [
   },
 ] as const
 
-interface Row {
-  operation: string
-  place: string
-  /** keydown-to-second-frame samples (second column). */
-  frames: number
-  frameMedianMs: number
-  frameMaxMs: number
-  /** Event Timing entries at or over the threshold. */
-  eventCount: number
-  eventMaxMs: number
-  longTaskCount: number
-  longTaskMs: number
+interface Row extends LatencyRow {
   /** VMDE_PROFILE only: CDP Performance metric differences over the drive plus the 3 s window. */
   metrics?: Metrics
-  /** VMDE_PROFILE only: the edit counters after the drive, when the webview installed them. */
-  counters?: Record<string, number>
 }
 
 interface Metrics {
@@ -367,66 +364,6 @@ async function recordSwitchRows(
   )
 }
 
-const install = (frame: Frame) =>
-  frame.locator('body').evaluate((_body, threshold) => {
-    const w = window as unknown as {
-      __lat: {
-        samples: number[]
-        events: number[]
-        long: number[]
-      }
-    }
-    w.__lat = { samples: [], events: [], long: [] }
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) w.__lat.long.push(entry.duration)
-    }).observe({ type: 'longtask', buffered: false })
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) w.__lat.events.push(entry.duration)
-    }).observe({
-      type: 'event',
-      durationThreshold: threshold as number,
-      buffered: false,
-    } as PerformanceObserverInit)
-    document.addEventListener(
-      'keydown',
-      () => {
-        const start = performance.now()
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() =>
-            w.__lat.samples.push(performance.now() - start),
-          ),
-        )
-      },
-      true,
-    )
-  }, EVENT_THRESHOLD_MS)
-
-/** Wait 3 s after the operation (long tasks and late Event Timing entries), then read and clear. */
-const take = (frame: Frame) =>
-  frame.locator('body').evaluate(async () => {
-    await new Promise((r) => setTimeout(r, 3000))
-    const w = window as unknown as {
-      __lat: { samples: number[]; events: number[]; long: number[] }
-    }
-    const { samples, events, long } = w.__lat
-    w.__lat = { samples: [], events: [], long: [] }
-    const sorted = [...samples].sort((a, b) => a - b)
-    const pick = (q: number) =>
-      Math.round(
-        sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ??
-          -1,
-      )
-    return {
-      frames: samples.length,
-      frameMedianMs: pick(0.5),
-      frameMaxMs: Math.round(sorted.at(-1) ?? -1),
-      eventCount: events.length,
-      eventMaxMs: Math.round(Math.max(0, ...events)),
-      longTaskCount: long.length,
-      longTaskMs: Math.round(long.reduce((a, b) => a + b, 0)),
-    }
-  })
-
 function resolveSource(baseDir: string): { file: string; label: string } {
   const file = path.join(baseDir, 'edit-latency.md')
   const source = process.env.VMDE_PERF_FILE
@@ -445,9 +382,10 @@ test('edit latency on a large document @probe', async ({
   workbox,
   evaluateInVSCode,
   baseDir,
-}) => {
+}, testInfo) => {
   test.setTimeout(1_800_000)
   const { file, label } = resolveSource(baseDir)
+  await observeLatency(workbox)
   await evaluateInVSCode(
     async (vscode: typeof import('vscode'), args: string[]) => {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors')
@@ -466,7 +404,9 @@ test('edit latency on a large document @probe', async ({
     .locator('body')
     .evaluate(() => new Promise((r) => setTimeout(r, 4000)))
   await enterMeasuredMode(frame)
-  await install(frame)
+  await listenLatency(frame)
+  // The observers have run since the page opened; the rows start here.
+  await takeLatency(frame)
 
   // VMDE_PROFILE=<dir>: a CPU profile of each profiled burst, taken through a CDP session on the webview frame.
   const profileDir = process.env.VMDE_PROFILE
@@ -499,22 +439,6 @@ test('edit latency on a large document @probe', async ({
     return Object.fromEntries(metrics.map((m) => [m.name, m.value]))
   }
   const markdownLength = readFileSync(file, 'utf8').length
-  // Zero the counters before the drive; false when the webview did not install them.
-  const resetCounters = (): Promise<boolean> =>
-    frame.locator('body').evaluate((_body, length) => {
-      const counters = (window as any).__vmdeEditCounters
-      if (!counters) return false
-      counters.reset(length)
-      return true
-    }, markdownLength)
-  // The counter values only (numbers; no document text).
-  const readCounters = (): Promise<Record<string, number>> =>
-    frame.locator('body').evaluate(() => {
-      const counters = (window as any).__vmdeEditCounters ?? {}
-      return Object.fromEntries(
-        Object.entries(counters).filter(([, v]) => typeof v === 'number'),
-      ) as Record<string, number>
-    })
   const stopProfile = async (name: string) => {
     if (!cdp || !profileDir) return
     const { profile } = (await cdp.send('Profiler.stop')) as {
@@ -529,16 +453,9 @@ test('edit latency on a large document @probe', async ({
   const placeCaret = (place: Place) =>
     placeCaretAt(frame, () => workbox.keyboard.press('End'), place)
   const rows: Row[] = []
-  const failures: { place: string; operation: string; error: string }[] = []
-  // One failed step must not end the run: keep the first line of the message only (a locator call log
-  // quotes page text), and carry on with the next operation.
+  const failures: FailedStep[] = []
   const fail = (place: string, operation: string, error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error)
-    failures.push({
-      place,
-      operation,
-      error: message.split('\n')[0].slice(0, 120),
-    })
+    failures.push(failedStep(place, operation, error))
   }
   const record = async (
     operation: string,
@@ -546,21 +463,21 @@ test('edit latency on a large document @probe', async ({
     drive: () => Promise<void>,
   ) => {
     try {
-      const countersInstalled = cdp ? await resetCounters() : false
+      const countersInstalled = await resetCounters(frame, markdownLength)
       const metricsBefore = await readMetrics()
       await startProfile()
       await drive()
-      const numbers = await take(frame)
+      const numbers = await takeLatency(frame)
       await stopProfile(`${place} ${operation}`)
       const metricsAfter = await readMetrics()
       const extra: Pick<Row, 'metrics' | 'counters'> = {}
       if (metricsBefore && metricsAfter)
         extra.metrics = metricsBetween(metricsBefore, metricsAfter)
-      if (countersInstalled) extra.counters = await readCounters()
+      if (countersInstalled) extra.counters = await readCounters(frame)
       rows.push({ operation, place, ...numbers, ...extra })
     } catch (error) {
       fail(place, operation, error)
-      await take(frame).catch(() => undefined)
+      await takeLatency(frame).catch(() => undefined)
     }
   }
   const press = async (key: string, times: number, gapMs: number) => {
@@ -598,7 +515,7 @@ test('edit latency on a large document @probe', async ({
       await frame
         .locator('body')
         .evaluate(() => new Promise((r) => setTimeout(r, 1500)))
-      await take(frame)
+      await takeLatency(frame)
     } catch (error) {
       fail(place.name, 'place caret', error)
       continue
@@ -627,7 +544,7 @@ test('edit latency on a large document @probe', async ({
   await frame
     .locator('body')
     .evaluate(() => new Promise((r) => setTimeout(r, 1500)))
-  await take(frame)
+  await takeLatency(frame)
   await record('first block action', 'paragraph', async () => {
     await evaluateInVSCode(async (vscode: typeof import('vscode')) => {
       await vscode.commands.executeCommand('vmde.moveBlockDown')
@@ -653,6 +570,7 @@ test('edit latency on a large document @probe', async ({
     violations,
   })
   console.log(`EDIT-LATENCY ${json}`)
+  writeTierRun('edit', testInfo.repeatEachIndex, { rows, failures })
   if (process.env.VMDE_PERF_OUT) writeFileSync(process.env.VMDE_PERF_OUT, json)
   if (process.env.VMDE_PERF_ASSERT === '1') {
     expect(failures).toEqual([])

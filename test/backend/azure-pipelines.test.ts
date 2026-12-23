@@ -19,7 +19,7 @@ const PIPELINES = '.azure/pipelines'
 const GITHUB_WORKFLOW_HASHES = {
   'ci.yml': '9b441eb425cc25ed3170952ae4db4471c7fc3c23009e01337cd7ed9c7259ddcc',
   'nightly.yml':
-    'b82c6ef674793197f16701baadbeda6fbf5063c9240a05a5ceb874b09149d499',
+    '33d9f16ba0442e5167bd8322cc86a0407aeccc3a42ebbc3856a404f9a6789ce6',
   'publish.yml':
     '25cfaf5357b57e298adc09963e2630e296f6940b8193498d87abc0a0bb3e44e7',
   'pr-webview-smoke.yml':

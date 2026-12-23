@@ -264,6 +264,44 @@ The two membership lists live in `test/vscode-e2e/playwright.config.ts` (`SMOKE_
 `VMDE_FAST`. Leaving both unset runs everything — the nightly gate depends on that, so never make
 a tier the default.
 
+### Performance tier
+
+`xvfb-run -a npm run test:perf` measures the edit and whole-document operations of the two latency
+probes (`edit-latency-probe.spec.ts`, `operation-latency-probe.spec.ts`) in real VS Code on the
+factor-1 table-heavy fixture. Each probe runs three times in a fresh window without retries, and
+`scripts/perf-gate.mjs` judges the median of the three. The limits per class of operation are
+recorded in [Task 740](tasks/done/740-automated-performance-regression-tier.md). The nightly workflow
+runs the tier after the full suite in the same job, and keeps the JSON as the `perf-tier` artifact.
+
+The command fails when, for any row:
+
+- the median response or the longest main-thread task is over the limit of its class;
+- the median is over its baseline by more than the margin: 16 ms, a quarter of the baseline, or the
+  spread of the runs that recorded it, whichever is largest;
+- an edit counter (whole-document reads, Lute calls, clones) is above its baseline;
+- a run missed the row, or a step of the probe failed.
+
+Run it on an otherwise idle machine. It refuses to start while a real-VS-Code run of any checkout is
+active, and no checkout can start one until it ends. Exit code 1 is a violation, 2 means that nothing
+was measured.
+
+`test/vscode-e2e/perf-baseline.json` holds the counters, which apply everywhere, and the timed
+baselines per machine profile (`VMDE_PERF_PROFILE`, default `local`; the nightly uses `github`). A
+profile without timed baselines is judged by the limits and the counters only, and the output says
+so. To record a baseline after an intended change, and to fill the `github` profile from a
+downloaded artifact:
+
+```bash
+xvfb-run -a npm run test:perf -- --update-baseline
+VMDE_PERF_PROFILE=github npm run test:perf -- --from <artifact folder> --update-baseline
+```
+
+Commit the new file with the change that caused it, and say why in the message. The `exceptions` of a
+profile list the rows that are over their limit today, each with the task that owns the fix. Such a
+row may not get worse than its baseline, and the tier fails once the row meets its limit until the
+exception is removed. A profile without timed baselines borrows the exceptions of the others and
+only reports them. A new operation needs a class in `scripts/perf-gate.mjs`.
+
 ### Running tests headless (xvfb)
 
 Always use `xvfb-run` for e2e and VS Code tests so they run headless (no GUI
@@ -522,7 +560,8 @@ Five GitHub Actions workflows (`.github/workflows/`):
   (`test/vscode-e2e/`, incl. `d2-elk` +
   `custom-diagrams-render`) under xvfb, on a nightly schedule + `workflow_dispatch` +
   any `v*` tag. Catches webview-only classes the harness can't (e.g. ELK's
-  worker-rejection → silent dagre fallback). Downloads VS Code (pinned via
+  worker-rejection → silent dagre fallback). Then runs the
+  [performance tier](#performance-tier). Downloads VS Code (pinned via
   `VMDE_VSCODE_VERSION`, cached). A green run is a manual release criterion;
   the current release and package workflows do not wait for or enforce its result.
 - **`release.yml`** ("Release") — the one-click cut button: a manual *Run workflow*
