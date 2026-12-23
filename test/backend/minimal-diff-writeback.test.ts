@@ -11,6 +11,7 @@ import {
 import {
   applyExplicitBlock,
   isSemanticNoop,
+  keepFrontMatter,
   mergeTableBlock,
   minimalDiffWriteback,
   splitBlocks,
@@ -95,6 +96,22 @@ describe('splitBlocks', () => {
 
   it('returns [] for whitespace-only input', () => {
     expect(splitBlocks('\n\n  \n')).toEqual([])
+  })
+
+  it('keeps leading front matter as one block of its own (Task 742)', () => {
+    const front = '---\ntitle: x\n\ntags: [a]\n---'
+    expect(splitBlocks(`${front}\n# Title\n\nBody`)).toEqual([
+      front,
+      '# Title',
+      'Body',
+    ])
+    expect(splitBlocks(`${front}\n\n# Title`)).toEqual([front, '# Title'])
+    expect(splitBlocks(front)).toEqual([front])
+  })
+
+  it('reads an unclosed or later dash line as ordinary text', () => {
+    expect(splitBlocks('---\na\n\nb')).toEqual(['---\na', 'b'])
+    expect(splitBlocks('a\n\n---\nb\n---\nc')).toEqual(['a', '---\nb\n---\nc'])
   })
 })
 
@@ -635,5 +652,119 @@ describe('minimalDiffWriteback keeps code-span pipe bytes (task 704)', () => {
       expect(cellCalls.length).toBeGreaterThan(0)
       for (const arg of cellCalls) expect(arg).not.toContain('\\\\|')
     })
+  })
+})
+
+describe('front-matter separator (Task 742)', () => {
+  const ROOT = fileURLToPath(new URL('../..', import.meta.url))
+  const LUTE_BUILT = isLuteArtifactBuilt(ROOT)
+  if (!LUTE_BUILT) warnLuteArtifactMissing('front-matter separator', ROOT)
+  beforeAll(async () => {
+    if (!LUTE_BUILT) return
+    prewarmLute(ROOT)
+    await waitForLuteWarm()
+  })
+  const lute = (block: string) => reserializeMarkdown(ROOT, block)
+  const FRONT = '---\ntitle: x # kept\n\ntags: [a]\n---'
+  const NEXT_BLOCKS = {
+    heading: '# Title\n\nBody.',
+    paragraph: 'Body.',
+    table: '| a | b |\n|---|---|\n| 1 | 2 |\n\nBody.',
+    list: '- one\n- two\n\nBody.',
+    fence: '```js\na\n\nb\n```\n\nBody.',
+  }
+  const GAPS = ['\n', '\n\n', '\n\n\n\n']
+  // What the editor posts after `Body.` became `Body.Q`.
+  const posted = (source: string) => {
+    const out = lute(source.replace('Body.', 'Body.Q'))
+    if (out === undefined) throw new Error('Lute is not warm')
+    return out
+  }
+
+  describe.skipIf(!LUTE_BUILT)('with the host Lute', () => {
+    for (const [name, body] of Object.entries(NEXT_BLOCKS)) {
+      for (const gap of GAPS) {
+        for (const eol of ['\n', '\r\n']) {
+          it(`keeps the source gap ${JSON.stringify(gap)} before a ${name} (${JSON.stringify(eol)})`, () => {
+            const source = `${FRONT}${gap}${body}\n`.replace(/\n/g, eol)
+            const edited = source.replace('Body.', 'Body.Q')
+            // VS Code writes one line ending per document, so the comparison ignores `\r`.
+            const written = minimalDiffWriteback(source, posted(source), lute)
+            const lf = (s: string) => s.replace(/\r\n/g, '\n')
+            expect(lf(written)).toBe(lf(edited))
+            expect(lf(keepFrontMatter(source, posted(source), lute))).toMatch(
+              lf(`${FRONT}${gap}`),
+            )
+          })
+        }
+      }
+    }
+
+    it('keeps a blank line added or changed in the Source pane', () => {
+      const tight = `${FRONT}\n# Title\n\nBody.\n`
+      const added = `${FRONT}\n\n# Title\n\nBody.Q\n`
+      expect(minimalDiffWriteback(tight, added, lute)).toBe(added)
+      expect(minimalDiffWriteback(added, `${FRONT}\n\n\n# Title\n`, lute)).toBe(
+        `${FRONT}\n\n\n# Title\n`,
+      )
+    })
+
+    it('restores a blank line removed in the Source pane, which reads like Lute output', () => {
+      const source = `${FRONT}\n\n# Title\n\nBody.\n`
+      const removed = `${FRONT}\n# Title\n\nBody.Q\n`
+      expect(minimalDiffWriteback(source, removed, lute)).toBe(
+        source.replace('Body.', 'Body.Q'),
+      )
+    })
+
+    it('keeps the front-matter gap next to an exact host source (Task 673)', () => {
+      const source = `${FRONT}\n\n| a |\n|---|\n| 1 |\n\nBody.\n`
+      const formatted = source.replace('|---|', '| - |')
+      expect(
+        minimalDiffWriteback(source, posted(source), lute, formatted),
+      ).toBe(formatted.replace('Body.', 'Body.Q'))
+    })
+
+    it('writes edited front matter and keeps the gap after it', () => {
+      const source = `${FRONT}\n\n# Title\n`
+      const next = `${FRONT.replace('title: x', 'title: y')}\n# Title\n`
+      expect(minimalDiffWriteback(source, next, lute)).toBe(
+        source.replace('title: x', 'title: y'),
+      )
+    })
+
+    it('does not read thematic breaks that Lute writes as `---` as front matter', () => {
+      const source = '***\n\n1. alpha\n2. beta\n\n***\n\nBody.\n'
+      const next = posted(source)
+      expect(next.startsWith('---\n')).toBe(true)
+      expect(minimalDiffWriteback(source, next, lute)).toBe(
+        source.replace('Body.', 'Body.Q'),
+      )
+      expect(keepFrontMatter(source, next, lute)).toBe(next)
+    })
+
+    it('keeps the editor text when front matter was added or removed', () => {
+      const added = `${FRONT}\n# Title\n`
+      expect(minimalDiffWriteback('# Title\n', added, lute)).toBe(added)
+      expect(minimalDiffWriteback(added, '# Title\n', lute)).toBe('# Title\n')
+    })
+  })
+
+  it('restores the source gap for a single line break without asking Lute', () => {
+    // The WYSIWYG serializer writes one line break before a table too, unlike the IR one.
+    const cold = vi.fn(() => undefined)
+    const source = `${FRONT}\n\n| a |\n|---|\n| 1 |\n`
+    const next = `${FRONT}\n| a |\n|---|\n| 2 |\n`
+    const expected = source.replace('| 1 |', '| 2 |')
+    expect(keepFrontMatter(source, next, cold)).toBe(expected)
+    expect(cold).not.toHaveBeenCalled()
+    expect(minimalDiffWriteback(source, next, cold)).toBe(expected)
+  })
+
+  it('keeps a longer editor gap when Lute cannot answer', () => {
+    const next = `${FRONT}\n\n# Title!\n`
+    expect(keepFrontMatter(`${FRONT}\n# Title\n`, next, () => undefined)).toBe(
+      next,
+    )
   })
 })

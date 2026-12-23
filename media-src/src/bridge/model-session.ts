@@ -959,10 +959,9 @@ function inAgreementSubset(
 ): boolean {
   if (!oneUnit || content.length > AGREEMENT_MAX_CHARS) return false
   const blocks: MovableBlock[] = scanMovableBlocks(predicted)
-  // YAML front matter is outside the subset: the host takes Lute's serialization of that block,
-  // which joins it to the next block with one newline, so the first publication of any edit differs
-  // from the model's bytes (which keep the document's blank line) at that junction. Observed on
-  // `tableHeavyMarkdown(1)`; the publications after the first agree.
+  // YAML front matter is outside the subset. The host used to take Lute's serialization there, which
+  // joins it to the next block with one newline; since Task 742 it keeps the source's blank line, as
+  // the model does. The exclusion stays until the shadow comparison is measured without it.
   if (blocks.some((block) => block.kind === 'front-matter')) return false
   for (let i = 1; i < blocks.length; i += 1) {
     const gap = predicted.slice(blocks[i - 1].end, blocks[i].start)

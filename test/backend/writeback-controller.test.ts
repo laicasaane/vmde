@@ -19,10 +19,12 @@ vi.mock('../../src/markdown/minimal-diff-writeback', () => ({
   // Identity: the editor form is written verbatim unless a test says otherwise, so the
   // assertions read the controller's decision, not the merge heuristic.
   minimalDiffWriteback: vi.fn((_original: string, next: string) => next),
+  keepFrontMatter: vi.fn((_original: string, next: string) => next),
 }))
 
 import {
   isSemanticNoop,
+  keepFrontMatter,
   minimalDiffWriteback,
 } from '../../src/markdown/minimal-diff-writeback'
 import { reserializeMarkdown } from '../../src/lute/lute-host'
@@ -87,6 +89,19 @@ describe('WritebackController.syncToEditor', () => {
     expect(mock.calls.appliedEdits[0].replacements[0].content).toBe(
       `${'x'.repeat(100_001)} edited`,
     )
+  })
+
+  it('keeps the front matter of a baseline over MINDIFF_CAP (Task 742)', async () => {
+    const { ctrl } = makeController('small doc\n')
+    const baseline = 'x'.repeat(100_001)
+    ctrl.setCleanBaseline(baseline)
+    vi.mocked(keepFrontMatter).mockReturnValueOnce('kept text')
+    await ctrl.syncToEditor('editor text')
+    expect(vi.mocked(keepFrontMatter).mock.calls[0].slice(0, 2)).toEqual([
+      baseline,
+      'editor text',
+    ])
+    expect(mock.calls.appliedEdits[0].replacements[0].content).toBe('kept text')
   })
 
   it('runs minimal-diff for a baseline under MINDIFF_CAP', async () => {

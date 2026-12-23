@@ -12,10 +12,8 @@ import { createUnitDom, type UnitDomControl } from './unit-dom'
 import type { UnitLute } from './unit-lute'
 
 // Task 733 / 004 round 2: where does the model's prediction differ from the bytes the host writes
-// (`minimalDiffWriteback`, the host's whole-text path) on the synthetic table-heavy fixture? The
-// host takes Lute's serialization of the front-matter block, which joins it to the next block with a
-// single newline, while the model keeps the document's own blank line: the first publication of any
-// edit differs at that junction, and only there. The later publications agree.
+// (`minimalDiffWriteback`, the host's whole-text path) on the synthetic table-heavy fixture? Nowhere:
+// since Task 742 the host keeps the document's blank line after the front matter, as the model does.
 let lute: UnitLute
 beforeAll(() => {
   installModelSync()
@@ -31,9 +29,6 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-const JUNCTION = '---\n\n# Overview'
-const HOST_JUNCTION = '---\n# Overview'
-
 const PLACES = [
   ['paragraph', ':scope > p', 2],
   ['table cell', ':scope > table td', 7],
@@ -42,7 +37,7 @@ const PLACES = [
 
 describe('the model against the host write-back on tableHeavyMarkdown(1)', () => {
   for (const [name, selector, nth] of PLACES) {
-    it(`typing in a ${name}: the first publication differs only at the front-matter junction`, () => {
+    it(`typing in a ${name}: every publication agrees with the host`, () => {
       const fixture = tableHeavyMarkdown(1)
       const root = document.createElement('div')
       document.body.appendChild(root)
@@ -55,7 +50,6 @@ describe('the model against the host write-back on tableHeavyMarkdown(1)', () =>
       const reserialize = (block: string) =>
         lute.VditorIRDOM2Md(lute.Md2VditorIRDOM(block))
       let host = fixture
-      const differences: number[] = []
       for (const letter of ['a', 'b', 'c']) {
         const el = root.querySelectorAll<HTMLElement>(selector)[nth]
         model.prove(model.unitOf(el) as never)
@@ -71,16 +65,10 @@ describe('the model against the host write-back on tableHeavyMarkdown(1)', () =>
           lute.VditorIRDOM2Md(root.innerHTML),
           reserialize,
         )
-        if (model.text === written) differences.push(0)
-        else {
-          differences.push(1)
-          // The whole difference is the blank line after the front matter.
-          expect(model.text.replace(JUNCTION, HOST_JUNCTION)).toBe(written)
-        }
+        expect(model.text).toBe(written)
         host = written
         model.rebind(host)
       }
-      expect(differences).toEqual([1, 0, 0])
     })
   }
 })

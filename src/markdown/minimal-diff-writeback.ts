@@ -26,12 +26,76 @@ import {
   splitRow,
 } from '../shared/table-row-splice'
 
-// Split markdown into blocks on blank lines, keeping fenced code blocks (``` / ~~~)
-// intact even when they contain blank lines. Separators (blank-line runs) are dropped;
+// Leading YAML front matter as Lute reads it: a `---` first line through the next `---` line.
+// Group 1 = the block without its last line break, group 2 = the line breaks up to the next text.
+const FRONT_MATTER =
+  /^(---[ \t]*\r?\n(?:[^\n]*\n)*?---[ \t]*)(?:\r?(\n(?:[ \t\r]*\n)*)|$)/
+
+interface FrontMatterSplit {
+  front: string
+  /** Line breaks between the front matter and the body, without `\r` or blank-line spaces. */
+  gap: string
+  body: string
+}
+
+function splitFrontMatter(md: string): FrontMatterSplit | null {
+  const m = FRONT_MATTER.exec(md)
+  if (!m) return null
+  return {
+    front: m[1],
+    gap: (m[2] ?? '').replace(/[^\n]/g, ''),
+    body: md.slice(m[0].length),
+  }
+}
+
+// Task 742 — the line breaks to write between front matter and the next block. Lute drops the
+// source's blank line there: both serializers join the two with ONE line break, except the IR one
+// before a table, which writes a blank line. So a single line break always stands for the source
+// gap, and a longer one does iff the source gap reserializes to it. Any other gap was typed in the
+// Source pane and stays. Removing the blank line there looks the same as Lute's output and is
+// restored, as the whole-document no-op check does when it is the only edit. Two lines of the next
+// block decide its kind (a table needs its delimiter row), which keeps the round trip small for any
+// block size.
+function frontMatterGap(
+  source: FrontMatterSplit,
+  next: FrontMatterSplit,
+  reserialize: (block: string) => string | undefined,
+): string {
+  if (!source.body || !next.body || source.gap === next.gap) return next.gap
+  if (next.gap === '\n') return source.gap
+  const head = next.body.split('\n', 2).join('\n')
+  const probe = reserialize(`---\n---${source.gap}${head}`)
+  const written = probe === undefined ? null : splitFrontMatter(probe)
+  return written?.gap === next.gap ? source.gap : next.gap
+}
+
+/**
+ * Task 742 — `next` with the source's front-matter bytes and the gap after them, everything else as
+ * the editor sent it. For documents over the write-back's size cap, which skip block matching.
+ */
+export function keepFrontMatter(
+  original: string,
+  next: string,
+  reserialize: (block: string) => string | undefined,
+): string {
+  const n = splitFrontMatter(next)
+  const o = n && splitFrontMatter(original)
+  if (!n || !o) return next
+  const lf = (s: string) => s.replace(/\r/g, '')
+  const front = lf(o.front) === lf(n.front) ? o.front : n.front
+  return front + frontMatterGap(o, n, reserialize) + n.body
+}
+
+// Split markdown into blocks on blank lines, keeping fenced code blocks (``` / ~~~) and leading
+// front matter intact even when they contain blank lines. Front matter is always a block of its
+// own, also when no blank line follows it (Task 742). Separators (blank-line runs) are dropped;
 // callers rejoin with a single blank line. Returns [] for whitespace-only input.
-export function splitBlocks(md: string): string[] {
-  const lines = md.split('\n')
-  const blocks: string[] = []
+// `frontMatter: false` reads a leading `---` as text: Lute writes a thematic break `***` as `---`,
+// so an editor text can look like front matter when its source has none.
+export function splitBlocks(md: string, frontMatter = true): string[] {
+  const leading = frontMatter ? splitFrontMatter(md) : null
+  const lines = (leading ? leading.body : md).split('\n')
+  const blocks: string[] = leading ? [leading.front] : []
   let cur: string[] = []
   let fence: string | null = null
   const flush = () => {
@@ -88,7 +152,8 @@ export function minimalDiffWriteback(
   reserialize: (block: string) => string | undefined,
   preferred?: string,
 ): string {
-  const nb = splitBlocks(next)
+  const sourceFront = splitFrontMatter(preferred ?? original)
+  const nb = splitBlocks(next, sourceFront !== null)
   const ob = splitBlocks(original)
   if (!ob.length || !nb.length) return next
 
@@ -165,7 +230,14 @@ export function minimalDiffWriteback(
 
   // Preserve the source's trailing-newline shape so the final line never churns.
   const trailing = ((preferred ?? original).match(/\n*$/) || [''])[0]
-  return out.join('\n\n').replace(/\n*$/, '') + trailing
+  const nextFront = sourceFront && splitFrontMatter(next)
+  const written =
+    nextFront && out.length > 1
+      ? out[0] +
+        frontMatterGap(sourceFront, nextFront, reserialize) +
+        out.slice(1).join('\n\n')
+      : out.join('\n\n')
+  return written.replace(/\n*$/, '') + trailing
 }
 
 // Whole-document no-op test (task 61 v2, Layer 1). The user's NET edit is zero iff the
@@ -305,7 +377,7 @@ export function applyExplicitBlock(
   // separators, so reassembling would normalise spacing the user never touched — the exact thing
   // the minimal diff exists to avoid. Replacing one slice in place leaves every byte around it.
   let cursor = 0
-  for (const block of splitBlocks(text)) {
+  for (const block of splitBlocks(text, false)) {
     const at = text.indexOf(block, cursor)
     if (at < 0) continue
     cursor = at + block.length

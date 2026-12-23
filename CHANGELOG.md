@@ -82,6 +82,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - Toolbar actions use the current selection. Link also works when the editor displays the surrounding Markdown differently from its source.
 - After typing, moving a block, applying a callout or wrapping a selection in Details preserves the surrounding Markdown.
 - In Split, Format Table and list renumbering preserve surrounding text after a mode switch. Format Table also works in empty or padded cells.
+- Saving an edit keeps the blank line after YAML front matter, including in documents over 100 KB.
 - Rewrap and heading changes preserve YAML front matter and its separator. Rewrap Document keeps the caret in place.
 - Select All stays selected in IR. Deleting or typing over a selection in IR or Split removes only the selected text.
 - With no selection, Copy and Cut act on the current line, including in Split’s source pane.
@@ -112,7 +113,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - The keyboard route from the editor through the toolbar stops before the in-editor Outline.
 - Editing in Split’s source pane can change a `---` thematic break to `***` when saved.
 - In WYSIWYG, the heading popover can cover the next line while the caret is in the heading.
-- Saving an ordinary body edit in WYSIWYG can remove the blank line after YAML front matter.
 - On large documents, some edits, Undo and Select All can still take longer than 50 ms.
 - In IR, a second Undo can be refused while a replacement Undo or Redo is still running.
 - Undoing an older replacement can take longer when VMDE has to restore the whole document.

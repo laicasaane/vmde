@@ -4,6 +4,7 @@ import type { MarkdownExtensionOptions } from '../shared/protocol'
 import {
   applyExplicitBlock,
   isSemanticNoop,
+  keepFrontMatter,
   minimalDiffWriteback,
   splitBlocks,
 } from '../markdown/minimal-diff-writeback'
@@ -334,7 +335,7 @@ export class WritebackController {
     perfId?: string,
     preferred?: string,
   ): string {
-    if (original.length > WritebackController.MINDIFF_CAP) return next
+    const capped = original.length > WritebackController.MINDIFF_CAP
     let cacheHits = 0
     let cacheMisses = 0
     let luteMs = 0
@@ -343,28 +344,27 @@ export class WritebackController {
       // setting can hit a stale entry and never call markdownExtensions(), so the cache would not
       // learn that it needs invalidating.
       const extensions = this.markdownExtensions()
-      return minimalDiffWriteback(
-        original,
-        next,
-        (block) => {
-          const hit = this.reserializeCache.get(block)
-          if (hit !== undefined) {
-            cacheHits++
-            return hit
-          }
-          cacheMisses++
-          const luteStarted = performance.now()
-          const r = reserializeMarkdown(
-            this.deps.extensionPath,
-            block,
-            extensions,
-          )
-          luteMs += performance.now() - luteStarted
-          if (r !== undefined) this.reserializeCache.set(block, r) // don't cache cold-Lute misses
-          return r
-        },
-        preferred,
-      )
+      const reserialize = (block: string): string | undefined => {
+        const hit = this.reserializeCache.get(block)
+        if (hit !== undefined) {
+          cacheHits++
+          return hit
+        }
+        cacheMisses++
+        const luteStarted = performance.now()
+        const r = reserializeMarkdown(
+          this.deps.extensionPath,
+          block,
+          extensions,
+        )
+        luteMs += performance.now() - luteStarted
+        if (r !== undefined) this.reserializeCache.set(block, r) // don't cache cold-Lute misses
+        return r
+      }
+      // Task 742: block matching is too slow above the cap, the front-matter step is not.
+      return capped
+        ? keepFrontMatter(preferred ?? original, next, reserialize)
+        : minimalDiffWriteback(original, next, reserialize, preferred)
     } catch {
       return next
     } finally {
