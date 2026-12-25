@@ -126,6 +126,7 @@ import {
   type UnitSpinDeps,
   type UnitSpinResult,
 } from '../editing/unit-spin'
+import { installCaretBlockRendering } from '../editing/caret-block-rendering'
 import { installUnitHistory } from '../editing/unit-history'
 import { placeInitialCaret } from '../editing/initial-caret'
 import { installDblclickWordSelectFix } from '../editing/dblclick-word-select'
@@ -594,6 +595,7 @@ export function installBeforeEditMode(): () => void {
     if (!user || type === (vditor as { currentMode?: string })?.currentMode)
       return
     sessionState.modelSession?.flushUserEdits()
+    window.__vmdeUnitHistory?.leaving?.(vditor)
   }
   window.__vmdeBeforeEditMode = hook
   return () => {
@@ -1455,6 +1457,10 @@ function* finishInitSteps(
       exactMove: (inner, kind) =>
         window.__vmdeUnitHistory?.peekExact(inner, kind) ?? false,
     }),
+  )
+  observers.set(
+    'caret-block-rendering',
+    installCaretBlockRendering(window, () => window.vditor),
   )
   observers.set(
     'reading-position',

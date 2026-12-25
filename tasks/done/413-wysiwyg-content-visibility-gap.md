@@ -78,3 +78,8 @@ deliberate exclusion.
 - [x] `@visual` goldens: not re-run and not needed — the rule only applies at ≥100 000 chars and
       every golden fixture is far below that, so no baseline can see it. Was: `npm run test:visual` if any pixel-visible change results from the new rule (contained
       blocks sometimes affect scrollbar/layout in subtle ways — check).
+
+## Follow-up 2026-12-25: a key typed into a block the browser has not shown yet
+
+- **Defect.** In a large WYSIWYG document, `X` then `Q` 62 ms later in a list put `Q` in the paragraph below. Vditor replaces the whole list on each key; under `content-visibility: auto` a new block counts as skipped until the browser's next frame and has no caret positions, so the native insertion used the next rendered block. `undo-host-coupling` "large fixture: WYSIWYG gaps" showed it.
+- **Fix.** `editing/caret-block-rendering.ts`: before a key's native effect, a block at the caret not seen before gets an inline `content-visibility: visible` for two frames, written quietly (`writeQuietly`), only in large documents.

@@ -356,6 +356,7 @@ export const WEBVIEW_MODULES = {
       'undo-keybind',
       'undo-boundaries', // Task 293 — explicit event/syntax-promotion history checkpoints.
       'undo-snapshot-neutral', // Task 610 — Undo caret-marker snapshots as source-neutral index scopes.
+      'caret-block-rendering', // Renders the caret's new block before a key acts natively (large documents).
       'undo-restore-caret', // Task 597 — Undo/Redo caret fallback for snapshots without a usable marker.
       'replay-selection', // Task 733 / 036 — the caret of a unit an exact history replay renders, and the change of an input from its captured intent.
       'undo-block-restore', // Task 720 — block-scoped Undo/Redo snapshot restore for the patched Vditor renderDiff.

@@ -330,13 +330,17 @@ function readRendered(): string {
 
 // The live caret: collapsed, in an editable block of the active root (not a preview, not the root
 // itself), focused, painted, and whether the block text before it ends with `before`.
-function readCaret(_body: Element, before: string | null) {
+function readCaret(
+  _body: Element,
+  { before, selected }: { before: string | null; selected?: string },
+) {
   const inner = (window as any).vditor.vditor
   const root = inner[inner.currentMode].element as HTMLElement
   const selection = getSelection()
   const node = selection?.focusNode ?? null
   const state = {
-    collapsed: !!selection?.isCollapsed,
+    // Undo puts back what the action started from: a caret, or the text it had selected.
+    selection: selection?.toString() === (selected ?? ''),
     editable: false,
     focused: document.hasFocus() && root.contains(document.activeElement),
     painted: false,
@@ -360,7 +364,8 @@ function readCaret(_body: Element, before: string | null) {
   if (block && before !== null) {
     const head = document.createRange()
     head.selectNodeContents(block)
-    head.setEnd(node, selection.focusOffset)
+    const start = selection.getRangeAt(0)
+    head.setEnd(start.startContainer, start.startOffset)
     state.before = head.toString().endsWith(before)
   }
   const range = selection.getRangeAt(0)
@@ -614,20 +619,23 @@ async function expectFirstSeed(
 }
 
 const USABLE_CARET = {
-  collapsed: true,
+  selection: true,
   editable: true,
   focused: true,
   painted: true,
   before: true,
 }
 
-async function expectCaret(doc: Doc, before: string | null) {
+async function expectCaret(doc: Doc, before: string | null, selected?: string) {
   const seen = { caret: null as unknown }
   try {
     await expect
       .poll(
         async () => {
-          seen.caret = await body(doc).evaluate(readCaret, before)
+          seen.caret = await body(doc).evaluate(readCaret, {
+            before,
+            selected,
+          })
           return seen.caret
         },
         { timeout: 5_000 },
@@ -647,6 +655,8 @@ interface Journey {
   afterY: string | ((text: string) => boolean)
   /** Block text the restored caret follows, or null to skip the edge check. */
   caretBefore: string | null
+  /** The text the first action had selected: Undo selects it again. */
+  selected?: string
   undoVia?: 'keyboard' | 'toolbar' | 'command'
   saveAndReopen?: boolean
 }
@@ -698,7 +708,7 @@ async function historyJourney(s: Session, doc: Doc, journey: Journey) {
   expect(undone.dirty, `${via} Undo leaves the host clean`).toBe(false)
   const engineUndos = (await probe(doc)).undos - undosBefore
   expect(engineUndos, `${via} Undo reaches the engine once`).toBe(1)
-  await expectCaret(doc, journey.caretBefore)
+  await expectCaret(doc, journey.caretBefore, journey.selected)
 
   const historyBefore = await history(doc)
   await undoOnce(s, doc, via)
@@ -850,8 +860,9 @@ async function boldLeg(s: Session, route: 'keyboard' | 'command') {
   )
   const facts = await historyJourney(s, doc, {
     edited: DOC.replace('Alpha bravo', 'Alpha **bravo**'),
-    afterY: DOC.replace('Alpha bravo', 'Alpha Ybravo'),
+    afterY: DOC.replace('Alpha bravo', 'Alpha Y'),
     caretBefore: 'Alpha ',
+    selected: 'bravo',
   })
   const actions = (await probe(doc)).messages.filter((m) =>
     m.startsWith('trigger-toolbar-hotkey:bold'),
@@ -901,8 +912,9 @@ async function cutLeg(s: Session) {
   const seed = await expectFirstSeed(doc, { event: 'cut' })
   const facts = await historyJourney(s, doc, {
     edited: DOC.replace('bravo ', ''),
-    afterY: DOC.replace('Alpha bravo', 'Alpha Ybravo'),
+    afterY: DOC.replace('bravo ', 'Y'),
     caretBefore: 'Alpha ',
+    selected: 'bravo ',
   })
   return {
     mechanism: "executeCommand('editor.action.clipboardCutAction')",

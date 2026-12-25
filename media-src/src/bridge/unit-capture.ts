@@ -1581,7 +1581,7 @@ export function createUnitCapture(deps: UnitCaptureDeps): UnitCapture {
       // Read before the write: a cell or a list restored in place keeps its element.
       if (i === caretAt) caretText = windowSourceText(found.nodes)
       // A Redo needs the bytes of what this restore is about to replace.
-      if (toBefore && !afterForms.has(window)) {
+      if (toBefore && root === deps.root() && !afterForms.has(window)) {
         afterForms.set(window, currentForms(found.nodes))
       }
       plan.push({ window, index, count, html })
@@ -2014,8 +2014,64 @@ export function createUnitCapture(deps: UnitCaptureDeps): UnitCapture {
     return true
   }
 
+  function changeSite(
+    raw: HistoryCapture,
+    side: 'before' | 'after',
+  ): RestoredCaret['endpoint'] {
+    const { generation: captured, steps } = raw as unknown as Capture
+    const root = deps.root()
+    const undo = side === 'before'
+    const window = (undo ? steps[0] : steps.at(-1))?.windows.at(undo ? 0 : -1)
+    if (!root || captured !== generation || window?.kind !== 'blocks')
+      return undefined
+    return changeInParts(root, window, undo)
+  }
+
+  /**
+   * Walks the parts of the window from the side the caret belongs to (its start for Undo, its end for
+   * Redo) and parses only the ones that differ, so a whole-root window costs its text comparison and the
+   * changed block.
+   */
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one walk; every choice is the direction of the move
+  function changeInParts(
+    root: HTMLElement,
+    window: Window,
+    undo: boolean,
+  ): RestoredCaret['endpoint'] {
+    if (window.before === undefined) return undefined
+    const units = [...(window.beforeParts ?? [window.before])]
+    const elements = window.afterParts ?? [window.after]
+    if (!undo) units.reverse()
+    // Elements passed so far, from the start of the window for Undo and from its end for Redo.
+    let passed = 0
+    for (const unit of units) {
+      if (unit === elements.at(undo ? passed : -1 - passed)) {
+        passed += 1
+        continue
+      }
+      const parsed = parse(unit)
+      const count = parsed.filter((node) => node instanceof HTMLElement).length
+      const from = undo ? passed : window.afterCount - passed - count
+      const previous = undo
+        ? parse(elements.slice(passed, passed + count).join(''))
+        : parsed
+      const endpoint = windowChangeEndpoint(
+        windowSourceText(previous),
+        Array.from(root.children).slice(
+          window.a + Math.max(0, from),
+          window.a + from + count,
+        ),
+        !undo,
+      )
+      if (endpoint) return endpoint
+      passed += count
+    }
+    return undefined
+  }
+
   const port: HistoryModelPort = {
     restoreSliced,
+    changeSite,
     ready: () => deps.ready(),
     claimable: () => deps.claimable(),
     proveForSelection: (range) => deps.proveForSelection?.(range),
@@ -2030,6 +2086,11 @@ export function createUnitCapture(deps: UnitCaptureDeps): UnitCapture {
       const steps = step ? [...held, step] : held
       held = []
       return { generation, steps } as unknown as HistoryCapture
+    },
+    replayOnto(copy, raw, side) {
+      const { steps } = raw as unknown as Capture
+      const order = side === 'before' ? [...steps].reverse() : steps
+      return order.every((step) => restoreStep(copy, step, side, []))
     },
     restore(raw, side, caret) {
       const capture = raw as unknown as Capture

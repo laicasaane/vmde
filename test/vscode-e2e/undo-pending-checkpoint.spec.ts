@@ -341,8 +341,9 @@ async function expectCaret(ctx: Ctx, before: string) {
 }
 
 // Types `X` after `anchor` and waits until it has its own checkpoint and reached the host. The
-// large fixture's host text after typing is Vditor's normalized serialization (Task 597 ruling 6),
-// so the later expectations derive from the host text read here instead of from the opened bytes.
+// host keeps the opened bytes of every untouched block, while `getValue()` is Vditor's normalized
+// serialization: on the large fixture the two differ, so the later host expectations derive from the
+// host text read here and the webview expectations from the opened rendering.
 async function settleX(ctx: Ctx, anchor = ANCHOR) {
   await waitForInitialUndoSnapshot(ctx.kit.frame())
   expect(await evalFrame(ctx.kit, installProbe, 0), 'probe installed').toBe(
@@ -410,7 +411,12 @@ async function pendingLeg(
   options: { anchor?: string; reopen?: boolean } = {},
 ) {
   const anchor = options.anchor ?? ANCHOR
-  const { depth, withX, withXW, withXWY } = await settleX(ctx, anchor)
+  const { depth, renderedOpened, withX, withXW, withXWY } = await settleX(
+    ctx,
+    anchor,
+  )
+  const view = (suffix: string) =>
+    ctx.large ? renderedOpened.replace(anchor, `${anchor}${suffix}`) : undefined
   const marks = await probe(ctx.kit)
   const opened = await hostDoc(ctx)
   await evalFrame(ctx.kit, setMarker, `${anchor}XW`)
@@ -422,7 +428,12 @@ async function pendingLeg(
   // IR's settle runs 220 ms after the key; before it, the checkpoint callback is not armed yet.
   const limit = delay === 0 ? 220 : ctx.mode === 'ir' ? 1000 : 800
   expectPending(entry, depth, limit)
-  const undone = await expectSettled(ctx, withX, `${route} Undo removes only W`)
+  const undone = await expectSettled(
+    ctx,
+    withX,
+    `${route} Undo removes only W`,
+    view('X'),
+  )
   expect(
     {
       engine: afterUndo.undos - marks.undos,
@@ -433,7 +444,12 @@ async function pendingLeg(
   ).toEqual({ engine: 1, dirty: true, stack: `${depth}/1` })
   await expectCaret(ctx, `${anchor}X`)
   await history(ctx, 'redo', route)
-  const redone = await expectSettled(ctx, withXW, `${route} Redo restores W`)
+  const redone = await expectSettled(
+    ctx,
+    withXW,
+    `${route} Redo restores W`,
+    view('XW'),
+  )
   expect((await probe(ctx.kit)).stack, `${ctx.mode}: Redo branch used`).toBe(
     `${depth + 1}/0`,
   )
@@ -553,7 +569,12 @@ async function findTypingLeg(ctx: Ctx) {
     renderedOpened,
   )
   await runCommand(ctx.kit, 'vmde.format.redo')
-  await expectSettled(ctx, withX, 'Redo restores X')
+  await expectSettled(
+    ctx,
+    withX,
+    'Redo restores X',
+    renderedOpened.replace(TOKEN, `${TOKEN}X`),
+  )
   return {
     mechanism: 'XTEST keys in Find, then in the editor',
     entry,

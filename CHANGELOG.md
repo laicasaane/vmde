@@ -80,6 +80,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), versions follow
 - Typing after an external file change preserves the newer file contents. VMDE warns if an edit was based on an older version.
 - If VS Code refuses an IR replacement Undo or Redo, typing that could not be applied appears in a separate Recovered edits document.
 - Undo works immediately after the first edit, even when you type as soon as the file opens, restores the caret and clears the modified indicator when you return to the saved text.
+- In IR, Undo and Redo still reach earlier edits after you switch to another mode and back.
+- In IR, Undo and Redo of a replacement put the caret at the changed text again.
+- In large documents, keys typed quickly after one another in a list stay together in WYSIWYG.
 - Undo in Find, Replace and popover text fields stays in the field. View-only toolbar buttons no longer add a document Undo step.
 - Toolbar actions use the current selection. Link also works when the editor displays the surrounding Markdown differently from its source.
 - After typing, moving a block, applying a callout or wrapping a selection in Details preserves the surrounding Markdown.

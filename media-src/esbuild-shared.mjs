@@ -3516,7 +3516,13 @@ const AFTER_RENDER_RECORD_HELPER =
   '        if (owner.vmdeAfterRender === record) {\n' +
   '            owner.vmdeAfterRender = undefined;\n' +
   '        }\n' +
-  '        body();\n' +
+  '        // The unit engine must not take the history over between the edit and its entry (claims).\n' +
+  '        owner.vmdeRunningAfterRender = record;\n' +
+  '        try {\n' +
+  '            body();\n' +
+  '        } finally {\n' +
+  '            owner.vmdeRunningAfterRender = undefined;\n' +
+  '        }\n' +
   '    }};\n' +
   '    record.timer = window.setTimeout(record.run, delay);\n' +
   '    owner.vmdeAfterRender = record;\n' +

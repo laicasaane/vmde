@@ -183,7 +183,7 @@ function editorSelectionState(_body: Element, token: string) {
   }
 }
 
-/** The webview's serialization with the single exact-case token replaced by `edit(token)`. */
+/** The host text with the single exact-case token replaced by `edit(token)`. */
 function editUniqueProse(source: string, edit: (token: string) => string) {
   const found = [...source.matchAll(new RegExp(UNIQUE_PROSE_TOKEN, 'g'))]
   expect(found).toHaveLength(1)
@@ -594,12 +594,8 @@ test.describe('Tasks 196/568/579 OS-level Find & Replace acceptance', () => {
         .locator('body')
         .evaluate(editorSelectionState, UNIQUE_PROSE_TOKEN),
     ).toMatchObject({ focused: true, token: true, proseBlock: true })
-    const boldExpected = editUniqueProse(
-      await frame
-        .locator('body')
-        .evaluate(() => (window as any).vditor.getValue() as string),
-      (token) => `**${token}**`,
-    )
+    // The host keeps the bytes of every block the edit does not touch, so only the token changes.
+    const boldExpected = editUniqueProse(initial, (token) => `**${token}**`)
     await xtest.key('ctrl+b')
     await expect
       .poll(async () => (await host()) === boldExpected, {
@@ -770,10 +766,6 @@ test.describe('Tasks 196/568/579 OS-level Find & Replace acceptance', () => {
     const status = widget.locator('[data-status]')
     const toolbarItem = (name: string) =>
       frame.locator(`#app .vditor-toolbar [data-type="${name}"]`)
-    const serialization = () =>
-      frame
-        .locator('body')
-        .evaluate(() => (window as any).vditor.getValue() as string)
     const selectionState = () =>
       frame.locator('body').evaluate(editorSelectionState, UNIQUE_PROSE_TOKEN)
 
@@ -843,7 +835,7 @@ test.describe('Tasks 196/568/579 OS-level Find & Replace acceptance', () => {
             /vditor-menu--disabled|vditor-menu--current/,
           )
           const hostBefore = await host()
-          const expected = editUniqueProse(await serialization(), edit.apply)
+          const expected = editUniqueProse(hostBefore, edit.apply)
           await edit.send()
           await expect
             .poll(async () => (await host()) === expected, { message: leg })
@@ -877,7 +869,7 @@ test.describe('Tasks 196/568/579 OS-level Find & Replace acceptance', () => {
     })
     const commandBefore = await host()
     const commandExpected = editUniqueProse(
-      await serialization(),
+      await host(),
       (token) => `**${token}**`,
     )
     await evaluateInVSCode(async (vscode) => {

@@ -118,7 +118,7 @@ function installRecorder(): boolean {
     true,
   )
   const depth = () =>
-    ((globalThis as any).__vmdeUnitHistory?.holds(inner)
+    ((globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
       ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
       : undo[inner.currentMode].undoStack.length) as number
   const add = undo.addToUndoStack
@@ -148,10 +148,10 @@ function readRecorder() {
     keys: w.__t602.keys as { key: string; t: number }[],
     entries: w.__t602.entries as { t: number; before: number; after: number }[],
     engine: w.__t602.engine.length as number,
-    depth: ((globalThis as any).__vmdeUnitHistory?.holds(inner)
+    depth: ((globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
       ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
       : slot.undoStack.length) as number,
-    redoDepth: ((globalThis as any).__vmdeUnitHistory?.holds(inner)
+    redoDepth: ((globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
       ? (globalThis as any).__vmdeUnitHistory.depth(inner).redo
       : slot.redoStack.length) as number,
     // Task 601: an armed after-render callback means an entry is still pending.
@@ -309,7 +309,27 @@ async function typeAndSettle(ctx: Ctx, at: string, typed: string, gap: number) {
       break
     }
   }
-  expect(settled, 'natural settle after typing').toBe(true)
+  expect(
+    settled ||
+      JSON.stringify({
+        armed: now.armed,
+        typedAtHost: (host.text ?? '').includes(`${at}${typed}`),
+        typedInView: now.value.includes(`${at}${typed}`),
+        // What the rendering holds after the anchor's text.
+        landed: now.value.slice(
+          now.value.indexOf(at),
+          now.value.indexOf(at) + at.length + 40,
+        ),
+        startLength: start.value.length,
+        hostLength: host.text?.length,
+        viewLength: now.value.length,
+        quietMs: Date.now() - quietSince,
+        entries: now.entries.slice(start.entries.length),
+        keys: now.keys.slice(start.keys.length),
+        hostEvents: host.events.slice(hostStart.events.length),
+      }),
+    'natural settle after typing',
+  ).toBe(true)
   const keys = now.keys
     .slice(start.keys.length)
     .filter((key) => typed.includes(key.key))
@@ -842,12 +862,12 @@ async function modeReturnBeforeUndoJourney(kit: Kit) {
     }
     expect(lengths(typed.host.text, A.host), 'IR typing published').toBe(true)
     result.shape = typed.shape
-    // Base, the layout/mode entry above it, and the typed entry: the base is not the stack top.
+    // Nothing was edited before the switch, so the return starts IR's history anew: its base and the
+    // typed entry. A mode entry between them (the old engine kept its base over the trip) is allowed.
     const depth = (await page(kit)).depth
-    expect(
-      depth,
-      'IR undo stack: base, mode entry, typed entry',
-    ).toBeGreaterThanOrEqual(3)
+    expect(depth, 'IR undo stack: base and typed entry').toBeGreaterThanOrEqual(
+      2,
+    )
     const disk = NON_ROUND_TRIP_DOC
     const steps = [
       await historyStep(ctx, 'undo', {

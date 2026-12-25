@@ -222,3 +222,9 @@ Optional hardening at capture time (owner decision 5):
 - [x] After any Undo/Redo in IR, WYSIWYG or SV, the selection is inside an editable block, the next key lands at the expected place, and the toolbar matches the caret.
 - [x] Every measured sequence in the table passes with exact host text. The real-VS-Code spec fails before the fix.
 - [x] Patch drift guards and bridge coverage are in place. The zero-coverage ratchet passes.
+
+## Follow-up 2026-12-25: Undo and Redo of a Find replacement in IR
+
+- **Defect.** The entry of a replacement made from the Find widget has no editor caret, and its exact replay runs in slices (Task 733 / 036). That path dropped the change-site request of the plain restore, so the caret stayed at the start of the document, off-screen.
+- **Fix.** Once the slices have ended, the unit engine asks the port for the change (`HistoryModelPort.changeSite`, which parses only the parts that differ) and places the caret there as before. A key, a click or focus in another field in between leaves the caret alone. The placement also ends when the focus leaves the editor: its armed intent took the focus back from Find opened right after the Undo (2 of 9 runs of `find-replace` "VS Code Find/Replace keys"; 0 of 10 after the fix).
+- **Verified** in real VS Code: `undo-restore-caret` "IR: Replace One Undo/Redo …", all six parts.

@@ -46,6 +46,15 @@ interface Port {
     side: 'before' | 'after',
     caret?: RestoredCaret,
   ): boolean
+  replayOnto?(
+    root: HTMLElement,
+    capture: HistoryCapture,
+    side: 'before' | 'after',
+  ): boolean
+  changeSite?(
+    capture: HistoryCapture,
+    side: 'before' | 'after',
+  ): RestoredCaret['endpoint']
 }
 type WithPort = ModelSession & { historyPort(): Port }
 
@@ -205,6 +214,61 @@ describe('capture and restore', () => {
 
 // DR (outline move): Vditor adds an empty paragraph when a click lands below the last block. It has no
 // Markdown bytes, so it must not become an entry that the next Undo spends with no text change.
+describe('replay on a detached copy', () => {
+  it('puts either side back in the copy and leaves the edit root alone', () => {
+    const r = open(DOC)
+    r.port.capture()
+    const before = r.root.innerHTML
+    typeInto(r.root.children[1] as HTMLElement, 'beta2')
+    const change = r.port.capture() as HistoryCapture
+    r.sync()
+    const after = r.root.innerHTML
+    const copy = document.implementation
+      .createHTMLDocument('')
+      .createElement('div')
+    copy.innerHTML = after
+    expect(r.port.replayOnto?.(copy, change, 'before')).toBe(true)
+    expect(copy.innerHTML).toBe(before)
+    expect(r.port.replayOnto?.(copy, change, 'before')).toBe(false)
+    expect(r.port.replayOnto?.(copy, change, 'after')).toBe(true)
+    expect(copy.innerHTML).toBe(after)
+    expect(r.root.innerHTML).toBe(after)
+  })
+})
+
+describe('the change site of a sliced restore', () => {
+  const BEFORE = 'one\n\ntwo old end\n\nthree\n\nfour old end\n\nfive\n'
+  const AFTER = BEFORE.replaceAll('old', 'fresh')
+  const replaced = () => {
+    const r = open(BEFORE)
+    r.port.capture()
+    r.root.innerHTML = lute.Md2VditorIRDOM(AFTER)
+    return { r, change: r.port.capture() as HistoryCapture }
+  }
+  const at = (site: { node: Node; offset: number } | undefined) =>
+    site && [site.node.textContent, site.offset]
+
+  it('is the start of the first change for Undo and the end of the last for Redo', () => {
+    const { r, change } = replaced()
+    expect(r.port.restore(change, 'before')).toBe(true)
+    expect(at(r.port.changeSite?.(change, 'before'))).toEqual([
+      'two old end',
+      'two '.length,
+    ])
+    expect(r.port.restore(change, 'after')).toBe(true)
+    expect(at(r.port.changeSite?.(change, 'after'))).toEqual([
+      'four fresh end',
+      'four fresh'.length,
+    ])
+  })
+
+  it('is nothing for a capture of an earlier model', () => {
+    const { r, change } = replaced()
+    r.session.onModeChange('sv')
+    expect(r.port.changeSite?.(change, 'before')).toBeUndefined()
+  })
+})
+
 describe('an empty paragraph added or removed is no change', () => {
   it('captures nothing for an appended empty paragraph, and the earlier edit still restores', () => {
     const r = open(DOC)

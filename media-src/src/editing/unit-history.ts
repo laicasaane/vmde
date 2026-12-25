@@ -100,6 +100,11 @@ interface UnitHistoryHook {
    * record ran). The end-to-end specs wait for it where they waited for Vditor's initial snapshot.
    */
   settled(vditor: unknown): boolean
+  /**
+   * The user is about to leave this editor's mode (`installBeforeEditMode`, before the surface changes):
+   * keeps the history in the old engine's form, which holds it when the user comes back (`handOver`).
+   */
+  leaving(vditor: unknown): void
   /** The depth of the stacks in the form Vditor's slots have (the base counts as one Undo entry); a read for the end-to-end specs. */
   depth(vditor: unknown): { undo: number; redo: number }
   /**
@@ -133,6 +138,8 @@ const isEditingKey = (event: KeyboardEvent): boolean =>
     event.key === 'Backspace' ||
     event.key === 'Delete' ||
     event.key === 'Tab')
+
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta'])
 
 /** Vditor's own `stackSize`. */
 const MAX_ENTRIES = 50
@@ -190,6 +197,92 @@ interface State {
    * this editor; a history key then is a counted refusal until the next entry.
    */
   replayReset?: boolean
+  /** The history as the old engine's slot, made as the user leaves the mode, while `revision` still holds. */
+  leaving?: { mode: EngineMode; revision: number; slot: () => EngineSlot }
+}
+
+/** One mode's slot of Vditor's `Undo`; an entry is the patch list from its text to the one before. */
+interface EngineSlot {
+  hasUndo: boolean
+  lastText: string
+  undoStack: unknown[]
+  redoStack: unknown[]
+}
+
+/** The longest task of the history replay after a mode switch; one step more may run over it. */
+const REPLAY_TASK_MS = 8
+
+/** Vditor's diff-match-patch instance (`Undo.dmp`). */
+interface Differ {
+  diff_main(text: string, other: string, lines: boolean): unknown
+  patch_make(text: string, other: string, diff: unknown): unknown
+}
+
+/**
+ * The old engine's slot for a unit history whose surface now reads `current`. The captures are replayed
+ * on a detached copy, newest first, one entry a step. An entry that no longer matches the copy ends the
+ * walk; the ones behind it are dropped, as a refused restore drops them.
+ */
+function* engineSlotOf(
+  current: string,
+  undo: readonly Entry[],
+  redo: readonly Entry[],
+  port: HistoryModelPort,
+  dmp: Differ,
+): Generator<undefined, EngineSlot> {
+  // As `addToUndoStack` makes an entry: the patches from a text to the text before it.
+  const patches = (text: string, before: string): unknown =>
+    dmp.patch_make(text, before, dmp.diff_main(text, before, true))
+  const slot: EngineSlot = {
+    hasUndo: redo.length > 0,
+    lastText: current,
+    undoStack: [],
+    redoStack: [],
+  }
+  for (const side of ['before', 'after'] as const) {
+    // A document of its own: the copy loads no picture and runs no markup.
+    const copy = document.implementation
+      .createHTMLDocument('')
+      .createElement('div')
+    copy.innerHTML = current
+    let text = current
+    for (const entry of [...(side === 'before' ? undo : redo)].reverse()) {
+      yield
+      if (!port.replayOnto?.(copy, entry.capture, side)) break
+      const next = copy.innerHTML
+      if (side === 'before') slot.undoStack.unshift(patches(text, next))
+      else slot.redoStack.unshift(patches(next, text))
+      text = next
+    }
+    // The base: the oldest text the walk reached.
+    if (side === 'before') slot.undoStack.unshift(patches(text, ''))
+  }
+  return slot
+}
+
+/** Puts a slot in Vditor's `Undo` that is finished when it is first read; a write replaces it. */
+function slotOnDemand(
+  engine: Record<string, any>,
+  mode: EngineMode,
+  slot: () => EngineSlot,
+): void {
+  const put = (value: unknown): void => {
+    Object.defineProperty(engine, mode, {
+      value,
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    })
+  }
+  Object.defineProperty(engine, mode, {
+    configurable: true,
+    enumerable: true,
+    get: () => {
+      put(slot())
+      return engine[mode]
+    },
+    set: put,
+  })
 }
 
 /** Task 733 / 015: the modes the engine can hold: IR and WYSIWYG units (013) and Source (D-7). */
@@ -203,6 +296,8 @@ type ModeState = {
   /** WYSIWYG's pending after-render timer (IR names it `processTimeoutId`). */
   afterRenderTimeoutId?: number
   vmdeAfterRender?: unknown
+  /** The after-render callback that runs now (`patchAfterRenderRecord`). */
+  vmdeRunningAfterRender?: unknown
 }
 
 type Vditor = {
@@ -229,6 +324,15 @@ const stateOfMode = (vditor: Vditor): ModeState | undefined => {
   const mode = modeOf(vditor)
   if (mode === 'sv') return vditor.sv
   return mode === 'wysiwyg' ? vditor.wysiwyg : vditor.ir
+}
+
+/** The old engine has yet to record an edit: its after-render callback is armed or runs now. */
+const oldRecords = (vditor: Vditor): boolean => {
+  const state = stateOfMode(vditor)
+  const record = (state?.vmdeRunningAfterRender ?? state?.vmdeAfterRender) as
+    | { options?: { enableAddUndoStack?: boolean; enableInput?: boolean } }
+    | undefined
+  return !!record?.options?.enableAddUndoStack && !!record.options.enableInput
 }
 
 /** The old engine's IR slot holds an entry above its base, or a Redo entry. */
@@ -491,6 +595,9 @@ export function installUnitHistory(
    * one kept describes a DOM that is gone. Vditor's IR slot is reset when it takes over again.
    */
   const handOver = (vditor: Vditor, state: State, value: boolean): void => {
+    const kept =
+      state.leaving?.revision === state.revision ? state.leaving : undefined
+    state.leaving = undefined
     drop(state)
     const slotName = modeOf(vditor)
     if (!value && state.claimed && vditor.undo?.[slotName]) {
@@ -501,6 +608,8 @@ export function installUnitHistory(
         undoStack: [],
       }
     }
+    if (!value && state.claimed && kept)
+      slotOnDemand(vditor.undo, kept.mode, kept.slot)
     const took = value && !state.claimed
     state.claimed = value
     // The old engine had taken its base (Vditor's initial record) before the model was live: the
@@ -528,8 +637,9 @@ export function installUnitHistory(
       drop(state)
     } else if (state.claimed !== value) {
       // The old engine keeps a history it recorded while the model could not capture (an IR re-entry,
-      // a deferred build): the unit engine takes over once that history holds nothing to undo.
-      if (value && oldHolds(vditor)) return false
+      // a deferred build): the unit engine takes over once that history holds nothing to undo, and never
+      // between an edit and its entry, or the edit would be part of the new base.
+      if (value && (oldHolds(vditor) || oldRecords(vditor))) return false
       handOver(vditor, state, value)
     }
     if (value) state.claimedMode = mode
@@ -635,6 +745,8 @@ export function installUnitHistory(
   let exactBusyVditor: Vditor | undefined
   // Task 733 / 036 (step C, 2.7): the caret of the replayed step, put back before the first input.
   let replayCaret: CaretIntent | undefined
+  // The sliced move whose caret still goes to its change; any input of the user ends the wait.
+  let siteOf: Entry | undefined
   const historyBusy = (vditor: Vditor): boolean => {
     if (exactBusyVditor !== vditor) return false
     if (deps.exactBusy?.() ?? true) return true
@@ -763,6 +875,23 @@ export function installUnitHistory(
     return !!root && isWritableRoot(root) && !mode.composingLock
   }
 
+  /** The change-site placement of `placeMoveCaret` for a sliced move, whose text is complete only now. */
+  const placeAtSite = (
+    vditor: Vditor,
+    state: State,
+    entry: Entry,
+    side: 'before' | 'after',
+  ): void => {
+    const root = stateOfMode(vditor)?.element
+    // Not while the user is in another field (Find opened again).
+    if (!root || document.activeElement !== root) return
+    const endpoint = deps.port()?.changeSite?.(entry.capture, side)
+    if (!endpoint || !placeRestoredCaret(root, endpoint)) return
+    state.changeSites += 1
+    const caret = caretNow(vditor)
+    state.open = { ...state.open, caret, missing: missingCaret(caret) }
+  }
+
   // One Undo or Redo; the stacks are re-read after the record that can push a pending change.
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the busy gate, the sliced exact path and today's restore are one move
   const move = (raw: unknown, kind: 'undo' | 'redo'): void => {
@@ -798,7 +927,12 @@ export function installUnitHistory(
         : kind === 'undo'
           ? entry.caretBefore
           : entry.caretAfter
-      void port.restoreSliced(entry.capture, side)
+      siteOf = missing ? entry : undefined
+      void port.restoreSliced(entry.capture, side).then((restoredAll) => {
+        if (siteOf !== entry) return
+        siteOf = undefined
+        if (restoredAll) placeAtSite(vditor, state, entry, side)
+      })
       return
     }
     const restored = caretRequest(entry, kind)
@@ -883,8 +1017,53 @@ export function installUnitHistory(
     return true
   }
 
+  /**
+   * Leaving a mode rebuilds its surface on return, and the old engine holds the history until the model
+   * is live again, so the entries are rewritten as that engine's snapshots. Only the current snapshot is
+   * taken here; the replay runs in short tasks after the switch, or at once when the slot is read first.
+   */
+  const leaving = (raw: unknown): void => {
+    const vditor = raw as Vditor
+    const state = stateOf(vditor)
+    state.leaving = undefined
+    const mode = servedModeOf(vditor)
+    const engine = vditor.undo
+    if (!mode || !hook.ownsHistoryNow(vditor) || !engine.dmp) return
+    record(vditor)
+    const port = deps.port()
+    if (!port?.replayOnto || state.undo.length + state.redo.length === 0) return
+    const work = engineSlotOf(
+      engine.addCaret(vditor, true),
+      [...state.undo],
+      [...state.redo],
+      port,
+      engine.dmp,
+    )
+    let slot: EngineSlot | undefined
+    const advance = (until: number): EngineSlot | undefined => {
+      while (!slot) {
+        const next = work.next()
+        if (next.done) slot = next.value
+        else if (performance.now() >= until) break
+      }
+      return slot
+    }
+    const later = (): void => {
+      setTimeout(() => {
+        if (!advance(performance.now() + REPLAY_TASK_MS)) later()
+      })
+    }
+    later()
+    state.leaving = {
+      mode,
+      revision: state.revision,
+      slot: () => advance(Number.POSITIVE_INFINITY) as EngineSlot,
+    }
+  }
+
   const hook: UnitHistoryHook = {
     claims,
+    leaving,
     holds: (vditor) => holds(vditor as Vditor),
     ownsHistoryNow: (raw) => {
       const vditor = raw as Vditor
@@ -1077,6 +1256,7 @@ export function installUnitHistory(
     const target = event.target
     const root = stateOfMode(vditor)?.element
     if (!(target instanceof Node) || !root?.contains(target)) return
+    if (!MODIFIER_KEYS.has((event as KeyboardEvent).key)) siteOf = undefined
     // A pointer selection by the user discards the caret intent (2.7).
     if (event.type === 'pointerdown') {
       replayCaret = undefined

@@ -62,6 +62,23 @@ export interface HistoryModelPort {
     caret?: RestoredCaret,
   ): boolean
   /**
+   * Puts one side of a capture back in `root`, a detached copy of the edit root, without the model or a
+   * render; false when a window does not match the copy (the copy may then be partly written).
+   */
+  replayOnto?(
+    root: HTMLElement,
+    capture: HistoryCapture,
+    side: 'before' | 'after',
+  ): boolean
+  /**
+   * The position in the edit root of the change that restoring `side` made (its start for `before`, its end
+   * for `after`), for a sliced restore that has ended; undefined when no source text changed.
+   */
+  changeSite?(
+    capture: HistoryCapture,
+    side: 'before' | 'after',
+  ): RestoredCaret['endpoint']
+  /**
    * Task 733 / 036 (F8): restore a tagged entry in prepared element chunks, one slice per animation frame
    * within `budgetMs`; resolves true after the final slice and false when a slice's anchor no longer
    * matches (nothing more is written). Absent until the sliced restore exists.

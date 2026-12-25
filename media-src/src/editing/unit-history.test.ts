@@ -6,6 +6,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest'
 import { tableHeavyMarkdown } from '../../../test/vscode-e2e/table-heavy-markdown'
@@ -97,6 +98,8 @@ interface Hook {
   seedBaseline(vditor: unknown, event?: Event): boolean
   settled(vditor: unknown): boolean
   moves(vditor: unknown): number
+  leaving(vditor: unknown): void
+  changeSites(vditor: unknown): number
   ownsHistoryNow(vditor: unknown): boolean
   depth(vditor: unknown): { undo: number; redo: number }
 }
@@ -263,7 +266,7 @@ function rig(
     selection?.removeAllRanges()
     selection?.addRange(range)
   }
-  return { root, vditor, state, hook, names, record, caretAt }
+  return { root, vditor, state, port, hook, names, record, caretAt }
 }
 
 beforeEach(() => {
@@ -777,6 +780,19 @@ describe('034 a step without a usable caret takes the restored change site', () 
     expect(asked).toEqual([true, true])
   })
 
+  // Find opened right after the Undo lost its focus: the armed intent wrote the selection back.
+  it('the placement ends when the focus leaves the editor', () => {
+    const r = rig()
+    replaceEntry(r)
+    answering(r, 2)
+    r.hook.undo(r.vditor)
+    vi.mocked(invalidateCaret).mockClear()
+    const field = document.body.appendChild(document.createElement('input'))
+    field.focus()
+    expect(invalidateCaret).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(field)
+  })
+
   it('a step whose checkpoints found the caret asks for none and places the recorded one', () => {
     const r = rig()
     ;(window as unknown as { vditor: unknown }).vditor = { vditor: r.vditor }
@@ -1269,6 +1285,25 @@ describe('the hand-over back to the unit engine', () => {
     expect(r.hook.claims(r.vditor)).toBe(true)
   })
 
+  // Task 602: the first key after a mode return, with the model live before the key's checkpoint, became part
+  // of the unit engine's base, so Undo could not take it back.
+  it.each(['vmdeAfterRender', 'vmdeRunningAfterRender'])(
+    'waits while an edit of the old engine has no entry yet (%s)',
+    (field) => {
+      const r = rig()
+      const ir = r.vditor.ir as Record<string, unknown>
+      r.state.claimable = false
+      expect(r.hook.claims(r.vditor)).toBe(false)
+      r.vditor.undo.ir.undoStack.push(['base'])
+      ir[field] = { options: { enableAddUndoStack: true, enableInput: true } }
+      r.state.claimable = true
+      expect(r.hook.claims(r.vditor)).toBe(false)
+      // A render that is no edit does not hold the history back.
+      ir[field] = { options: { enableAddUndoStack: true, enableInput: false } }
+      expect(r.hook.claims(r.vditor)).toBe(true)
+    },
+  )
+
   // DR (section indent): Vditor's initial record went to the old engine while the model was not yet
   // live; the unit engine took over with no base, so it never settled and an edit had no Undo caret.
   it('starts the unit history with a base when it takes over from the old base', () => {
@@ -1280,6 +1315,122 @@ describe('the hand-over back to the unit engine', () => {
     expect(r.hook.claims(r.vditor)).toBe(true)
     expect(historyStoreOf(r.vditor)?.base()).toBeDefined()
     expect(r.hook.settled(r.vditor)).toBe(true)
+  })
+})
+
+// Task 602: a user mode switch rebuilt the surface on return and the unit history was gone, so Undo of an
+// edit made before the switch did nothing.
+describe('leaving a mode keeps the history in the old engine', () => {
+  const BASE = '<p>first</p>'
+  /** A rig whose captures are named by their two texts, over an engine that joins the texts it is given. */
+  const leaver = () => {
+    const r = rig()
+    const texts = new Map<unknown, { before: string; after: string }>()
+    const change = (before: string, after: string) => {
+      const c = cap(after)
+      texts.set(c, { before, after })
+      return c
+    }
+    r.root.innerHTML = BASE
+    expect(r.hook.claims(r.vditor)).toBe(true)
+    Object.assign(r.port as object, {
+      replayOnto: (
+        copy: HTMLElement,
+        c: HistoryCapture,
+        side: 'before' | 'after',
+      ) => {
+        const t = texts.get(c)
+        if (!t || copy.innerHTML !== t[side === 'before' ? 'after' : 'before'])
+          return false
+        expect(copy.ownerDocument).not.toBe(document)
+        copy.innerHTML = t[side]
+        return true
+      },
+    })
+    Object.assign(r.vditor.undo, {
+      dmp: {
+        diff_main: () => [],
+        patch_make: (text: string, before: string) => [`${text}>${before}`],
+      },
+      addCaret: () => r.root.innerHTML,
+    })
+    const edit = (before: string, after: string) => {
+      r.root.innerHTML = after
+      r.record(change(before, after))
+    }
+    const goToSource = () => {
+      r.hook.leaving(r.vditor)
+      r.state.claimable = false
+      r.vditor.currentMode = 'sv'
+      expect(r.hook.claims(r.vditor)).toBe(false)
+    }
+    return { r, edit, goToSource }
+  }
+  const [A, B] = ['<p>A</p>', '<p>B</p>']
+
+  it('writes the Undo entries, oldest first, over the text they start from', () => {
+    const { r, edit, goToSource } = leaver()
+    r.record()
+    edit(BASE, A)
+    edit(A, B)
+    goToSource()
+    expect(r.vditor.undo.ir).toEqual({
+      hasUndo: false,
+      lastText: B,
+      undoStack: [[`${BASE}>`], [`${A}>${BASE}`], [`${B}>${A}`]],
+      redoStack: [],
+    })
+  })
+
+  it('writes an undone entry on the Redo stack', () => {
+    const { r, edit, goToSource } = leaver()
+    r.record()
+    edit(BASE, A)
+    edit(A, B)
+    r.hook.undo(r.vditor)
+    r.root.innerHTML = A
+    goToSource()
+    expect(r.vditor.undo.ir).toEqual({
+      hasUndo: true,
+      lastText: A,
+      undoStack: [[`${BASE}>`], [`${A}>${BASE}`]],
+      redoStack: [[`${B}>${A}`]],
+    })
+  })
+
+  it('keeps the newer entries when an older one no longer matches', () => {
+    const { r, edit, goToSource } = leaver()
+    r.record()
+    edit('<p>other</p>', A)
+    edit('<p>gone</p>', B)
+    goToSource()
+    expect(r.vditor.undo.ir.undoStack).toEqual([
+      ['<p>gone</p>>'],
+      [`${B}><p>gone</p>`],
+    ])
+  })
+
+  it('drops the kept form when the history changed after it was made', () => {
+    const { r, edit } = leaver()
+    r.record()
+    edit(BASE, A)
+    r.hook.leaving(r.vditor)
+    edit(A, B)
+    r.state.claimable = false
+    expect(r.hook.claims(r.vditor)).toBe(false)
+    expect(r.vditor.undo.ir.undoStack).toEqual([])
+  })
+
+  it('replays in later tasks, and a reset of the engine replaces the slot', async () => {
+    const { r, edit, goToSource } = leaver()
+    r.record()
+    edit(BASE, A)
+    const replay = vi.spyOn(r.port as never, 'replayOnto')
+    goToSource()
+    expect(replay).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(1))
+    r.vditor.undo.ir = slot()
+    expect(r.vditor.undo.ir).toEqual(slot())
   })
 })
 
@@ -2170,6 +2321,69 @@ describe('036 C input during a live replay', () => {
       new KeyboardEvent('keydown', { key: 'x', bubbles: true }),
     )
     expect(calls).toEqual(['input:keydown'])
+  })
+
+  // Task 597: after Replace One from the Find widget the entry has no caret of its own; the sliced restore
+  // left it at the start of the document instead of at the restored text.
+  describe('a replacement made from the Find widget', () => {
+    const undone = async () => {
+      const { r } = await liveRig({ sliced: true })
+      const page = window as unknown as { vditor?: unknown }
+      page.vditor = { vditor: r.vditor }
+      onTestFinished(() => {
+        page.vditor = undefined
+      })
+      Object.assign(r.port as object, {
+        changeSite: () => ({
+          node: r.root.querySelectorAll('p')[2].firstChild as Text,
+          offset: 2,
+        }),
+      })
+      // The focus is in Find when its replacement is recorded.
+      document.getSelection()?.removeAllRanges()
+      historyStoreOf(r.vditor)?.amendTopCaret({ sourceUnchanged: true })
+      r.hook.undo(r.vditor)
+      await settle()
+      r.root.tabIndex = 0
+      r.root.focus()
+      return r
+    }
+    const settle = () => new Promise((resolve) => setTimeout(resolve))
+
+    it('puts the caret at the change once the sliced restore has ended', async () => {
+      const r = await undone()
+      r.hook.redo(r.vditor)
+      expect(r.hook.changeSites(r.vditor)).toBe(0)
+      await settle()
+      expect(r.hook.changeSites(r.vditor)).toBe(1)
+      expect(requestCaret).toHaveBeenLastCalledWith(
+        expect.objectContaining({ blockPath: [2], offsetInBlock: 2 }),
+      )
+    })
+
+    it.each([
+      [
+        'a key',
+        () => new KeyboardEvent('keydown', { key: 'x', bubbles: true }),
+      ],
+      ['a click', () => new Event('pointerdown', { bubbles: true })],
+    ])('leaves the caret alone after %s', async (_name, input) => {
+      const r = await undone()
+      r.hook.redo(r.vditor)
+      r.root.dispatchEvent(input())
+      await settle()
+      expect(r.hook.changeSites(r.vditor)).toBe(0)
+    })
+
+    it('leaves the focus in another field', async () => {
+      const r = await undone()
+      r.hook.redo(r.vditor)
+      const field = document.body.appendChild(document.createElement('input'))
+      field.focus()
+      await settle()
+      expect(r.hook.changeSites(r.vditor)).toBe(0)
+      expect(document.activeElement).toBe(field)
+    })
   })
 
   it('Redo right after Undo is not dropped', async () => {

@@ -65,7 +65,7 @@ test('type → undo → redo round-trips the document', async ({
   const initialUndoStackLength = await frame.locator('body').evaluate(() => {
     const inner = (window as unknown as { vditor: { vditor: any } }).vditor
       .vditor
-    return (globalThis as any).__vmdeUnitHistory?.holds(inner)
+    return (globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
       ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
       : inner.undo[inner.currentMode].undoStack.length
   })
@@ -100,7 +100,7 @@ test('type → undo → redo round-trips the document', async ({
       frame.locator('body').evaluate(() => {
         const inner = (window as unknown as { vditor: { vditor: any } }).vditor
           .vditor
-        return (globalThis as any).__vmdeUnitHistory?.holds(inner)
+        return (globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
           ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
           : inner.undo[inner.currentMode].undoStack.length
       }),
@@ -208,7 +208,7 @@ test('type → undo → redo round-trips the document', async ({
         frame.locator('body').evaluate(() => {
           const inner = (window as unknown as { vditor: { vditor: any } })
             .vditor.vditor
-          return (globalThis as any).__vmdeUnitHistory?.holds(inner)
+          return (globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
             ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
             : inner.undo[inner.currentMode].undoStack.length
         }),
@@ -259,11 +259,13 @@ test('type → undo → redo round-trips the document', async ({
 
   // Shared setup: click into the editable element, place the caret at CARET-ANCHOR, type `tag`,
   // and settle. Used by both verify* helpers below and the focus-outside leg.
+  // Returns how many host writes the typing made.
   async function typeTag(rootSelector: string, tag: string) {
+    const versionBefore = await docVersion()
     const stackLength = await frame.locator('body').evaluate(() => {
       const inner = (window as unknown as { vditor: { vditor: any } }).vditor
         .vditor
-      return (globalThis as any).__vmdeUnitHistory?.holds(inner)
+      return (globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
         ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
         : inner.undo[inner.currentMode].undoStack.length
     })
@@ -280,7 +282,7 @@ test('type → undo → redo round-trips the document', async ({
         frame.locator('body').evaluate(() => {
           const inner = (window as unknown as { vditor: { vditor: any } })
             .vditor.vditor
-          return (globalThis as any).__vmdeUnitHistory?.holds(inner)
+          return (globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
             ? (globalThis as any).__vmdeUnitHistory.depth(inner).undo
             : inner.undo[inner.currentMode].undoStack.length
         }),
@@ -291,16 +293,20 @@ test('type → undo → redo round-trips the document', async ({
         frame.locator('body').evaluate((_body, expectedTag) => {
           const inner = (window as unknown as { vditor: { vditor: any } })
             .vditor.vditor
-          return inner.undo[inner.currentMode].lastText.includes(expectedTag)
+          // The unit engine holds the IR history and keeps no `lastText`: its entry is the depth above.
+          return (globalThis as any).__vmdeUnitHistory?.ownsHistoryNow(inner)
+            ? (window as any).vditor.getValue().includes(expectedTag)
+            : inner.undo[inner.currentMode].lastText.includes(expectedTag)
         }, tag),
       )
       .toBe(true)
+    return (await docVersion()) - versionBefore
   }
 
   // Type `tag`, undo it away, and confirm it's gone — the common setup for "test a redo chord"
   // and for the focus-outside leg below, which also needs a pending redo to attempt.
   async function setupPendingRedo(rootSelector: string, tag: string) {
-    await typeTag(rootSelector, tag)
+    const writes = await typeTag(rootSelector, tag)
     for (let attempt = 0; attempt < 15 && (await webviewHas(tag)); attempt++) {
       await workbox.keyboard.press('Control+z')
     }
@@ -309,15 +315,17 @@ test('type → undo → redo round-trips the document', async ({
       (await docText()).includes(tag),
       `${tag} undone before redo test`,
     ).toBe(false)
+    return writes
   }
 
-  // Shared discriminator assertion: a content transition can cross caret-only Vditor snapshots,
-  // but must still produce exactly one native document mutation. Those local no-ops are not host
-  // history steps; a version delta above one means native history fired more than once.
-  function assertSingleDocumentMutation(
+  // Shared discriminator assertion: a content transition can cross caret-only Vditor snapshots, and
+  // the host walks one native step for each write the typing made (Task 602). Local no-ops are not
+  // host history steps; a version delta above the write count means native history fired as well.
+  function assertOneTransition(
     chord: string,
     rootSelector: string,
     kind: 'undo' | 'redo',
+    writes: number,
     before: { version: number; calls: { undo: number; redo: number } },
     after: { version: number; calls: { undo: number; redo: number } },
   ) {
@@ -329,10 +337,10 @@ test('type → undo → redo round-trips the document', async ({
     ).toBeGreaterThanOrEqual(1)
     expect(
       versionDelta,
-      `${chord} on ${rootSelector}: exactly one doc mutation for one content transition ` +
+      `${chord} on ${rootSelector}: one doc mutation for each of the ${writes} typed host writes ` +
         `(versionDelta=${versionDelta} engineDelta=${engineDelta}); caret-only engine calls must ` +
         `remain host no-ops`,
-    ).toBe(1)
+    ).toBe(writes)
   }
 
   // Vditor debounces BOTH ends of a single undo/redo step, cascaded:
@@ -359,7 +367,7 @@ test('type → undo → redo round-trips the document', async ({
     tag: string,
     chord: string,
   ) {
-    await typeTag(rootSelector, tag)
+    const writes = await typeTag(rootSelector, tag)
     expect((await docText()).includes(tag), `${tag} typed`).toBe(true)
 
     const before = { version: await docVersion(), calls: await engineCalls() }
@@ -369,7 +377,7 @@ test('type → undo → redo round-trips the document', async ({
     await settle(CASCADE_SETTLE_MS)
     const after = { version: await docVersion(), calls: await engineCalls() }
 
-    assertSingleDocumentMutation(chord, rootSelector, 'undo', before, after)
+    assertOneTransition(chord, rootSelector, 'undo', writes, before, after)
     expect(
       (await docText()).includes(tag),
       `${chord} on ${rootSelector} removed ${tag}`,
@@ -383,7 +391,7 @@ test('type → undo → redo round-trips the document', async ({
     tag: string,
     chord: string,
   ) {
-    await setupPendingRedo(rootSelector, tag)
+    const writes = await setupPendingRedo(rootSelector, tag)
 
     const before = { version: await docVersion(), calls: await engineCalls() }
     for (let attempt = 0; attempt < 15 && !(await webviewHas(tag)); attempt++) {
@@ -396,7 +404,7 @@ test('type → undo → redo round-trips the document', async ({
       (await docText()).includes(tag),
       `${chord} on ${rootSelector} restored ${tag}`,
     ).toBe(true)
-    assertSingleDocumentMutation(chord, rootSelector, 'redo', before, after)
+    assertOneTransition(chord, rootSelector, 'redo', writes, before, after)
   }
 
   // ir (already the active mode) — both chords the interceptor handled, plus the toolbar's own.
@@ -425,7 +433,7 @@ test('type → undo → redo round-trips the document', async ({
   // the editable element, and confirm the (window-bound) interceptor still redoes it.
   await switchMode('ir')
   const OUTSIDE_TAG = 'T4IOUTSIDE'
-  await setupPendingRedo('.vditor-ir', OUTSIDE_TAG)
+  const outsideWrites = await setupPendingRedo('.vditor-ir', OUTSIDE_TAG)
 
   const outsideResult = await frame.locator('body').evaluate(async () => {
     const probe = document.createElement('button')
@@ -456,10 +464,11 @@ test('type → undo → redo round-trips the document', async ({
     'focus-outside ⇧⌘Z: the window-bound interceptor redoes it even though DOM focus is outside ' +
       'the editable element — the reach a Vditor-source patch cannot get',
   ).toBe(true)
-  assertSingleDocumentMutation(
+  assertOneTransition(
     'Control+Shift+z (focus outside editor)',
     '.vditor-ir',
     'redo',
+    outsideWrites,
     before,
     after,
   )

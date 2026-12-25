@@ -807,6 +807,14 @@ const dropPlacedIntent = (): void => {
   if (placedGeneration === restoreGeneration) invalidateCaret()
 }
 
+// An armed intent writes the selection again on each frame, and a selection written into the editor takes
+// the focus with it: Find opened right after the Undo lost its input's focus.
+const endPlacementOnFocusLoss = (): void => {
+  if (placedGeneration !== restoreGeneration) return
+  cancelReveal()
+  invalidateCaret()
+}
+
 /**
  * Task 733 / 034: places the caret the unit history computed for a restore whose step had no usable
  * caret (`windowChangeEndpoint`) and reveals it as a change site, as `restore` does for Vditor's
@@ -832,6 +840,7 @@ export function placeRestoredCaret(
   root.focus({ preventScroll: true })
   requestCaret(intent)
   placedGeneration = restoreGeneration
+  root.addEventListener('focusout', endPlacementOnFocusLoss, { once: true })
   revealChangeSite(root, restoreGeneration, 0, false, dropPlacedIntent)
   return true
 }

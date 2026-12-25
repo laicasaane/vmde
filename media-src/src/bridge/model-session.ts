@@ -5148,6 +5148,8 @@ export function createModelSession(deps: ModelSessionDeps): ModelSession {
       pending: () => port.pending(),
       capture: () => port.capture(),
       restore: (c, side, caret) => port.restore(c, side, caret),
+      replayOnto: (copy, c, side) => port.replayOnto?.(copy, c, side) ?? false,
+      changeSite: (c, side) => port.changeSite?.(c, side),
       restoreSliced: async (c, side, budgetMs) => {
         const sequence = exactPending
         exactSlicing++
