@@ -4409,6 +4409,21 @@ export function patchAbcRender(code, version) {
   return out
 }
 
+// SMILESRender.ts loads smiles-drawer under the id of the abcjs script ("vditorAbcjsScript"). Vditor's
+// `addScript` resolves at once when an element with the id exists, so in a document with both, the
+// engine whose script came second ran without its global ("ABCJS is not defined") and its diagram
+// stayed raw text. Each script needs its own id.
+const SMILES_SCRIPT_ID_ANCHOR = '"vditorAbcjsScript"'
+export function patchSmilesScriptId(code) {
+  assertOneAnchor(
+    code,
+    SMILES_SCRIPT_ID_ANCHOR,
+    'patchSmilesScriptId',
+    'SMILESRender.ts',
+  )
+  return code.replace(SMILES_SCRIPT_ID_ANCHOR, '"vditorSmilesScript"')
+}
+
 // SMILESRender.ts hardcodes `smiles-drawer.min.js?v=2.1.7` — bump the `?v=` to the vendored
 // version so a stale webview can't serve old bytes across an update. Hardened per 185/3c:
 // with a pinned version present, a missing anchor is a build error, not a silent skip.
@@ -5130,7 +5145,8 @@ export const VDITOR_TS_PATCHES = [
   },
   {
     file: /vditor[/\\]src[/\\]ts[/\\]markdown[/\\]SMILESRender\.ts$/,
-    transform: (code) => patchSmilesVersion(code, smilesDrawerPin?.version),
+    transform: (code) =>
+      patchSmilesVersion(patchSmilesScriptId(code), smilesDrawerPin?.version),
   },
   {
     // 3 echarts loaders share this filter; bump the `?v=` in all, rewrite theme-init in chartRender only,

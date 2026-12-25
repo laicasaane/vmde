@@ -64,6 +64,7 @@ import {
   patchMermaidVersion,
   patchMermaidC4Colors,
   patchEchartsVersion,
+  patchSmilesScriptId,
   patchSmilesVersion,
   patchMermaidErrorRender,
   patchFlowchartError,
@@ -3323,6 +3324,20 @@ describe('?v= cache-buster patches (185/3c — no silent skips)', () => {
     expect(() => patchEchartsVersion('// unrelated source', '88.8.8')).toThrow(
       /fixEchartsVersion/,
     )
+  })
+
+  // Upstream loads smiles-drawer under the id of abcjs. `addScript` resolves at once when the id exists,
+  // so the engine that came second drew with a missing global and its diagram stayed raw text.
+  it('patchSmilesScriptId gives smiles-drawer a script id of its own', () => {
+    const abcSource = read(
+      '../../media-src/node_modules/vditor/src/ts/markdown/abcRender.ts',
+    )
+    const idOf = (code: string) => /`, "(vditor\w+Script)"/.exec(code)?.[1]
+    expect(idOf(abcSource)).toBe('vditorAbcjsScript')
+    expect(idOf(patchSmilesScriptId(smilesSource))).toBe('vditorSmilesScript')
+    expect(() =>
+      patchSmilesScriptId(smilesSource.replace('vditorAbcjsScript', 'other')),
+    ).toThrow(/patchSmilesScriptId/)
   })
 
   it('patchSmilesVersion bumps the ?v=, no-ops without a pin, throws on anchor drift', () => {

@@ -40,6 +40,21 @@ test('smiles renders on a direct WYSIWYG open (not flattened to style-text)', as
     .locator('body')
     .evaluate(() => new Promise((r) => setTimeout(r, 1200)))
 
+  // Task 735: while a large document is still being built, toolbar clicks are refused.
+  await expect
+    .poll(
+      () =>
+        frame
+          .locator('body')
+          .evaluate(
+            () =>
+              !!(window as any).vditor?.vditor?.ir?.element
+                ?.childElementCount &&
+              !document.querySelector('.vmde-streaming'),
+          ),
+      { timeout: 60_000 },
+    )
+    .toBe(true)
   // switch to WYSIWYG so the host persists mode=wysiwyg in globalState
   await frame.locator('body').evaluate(() => {
     const v = (
@@ -56,6 +71,17 @@ test('smiles renders on a direct WYSIWYG open (not flattened to style-text)', as
       .querySelector('button[data-mode="wysiwyg"]')
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
+  // Task 735: a large document switches over several tasks, and the new surface counts as visible
+  // behind the old one before that. The mode is applied, and then reported, at the commit.
+  await expect
+    .poll(
+      () =>
+        frame
+          .locator('body')
+          .evaluate(() => (window as any).vditor.getCurrentMode()),
+      { timeout: 30_000 },
+    )
+    .toBe('wysiwyg')
   // task 512: retain — this window lets the mode report reach host globalState before the editor
   // is closed; the persistence write has no webview acknowledgement to poll.
   await frame
