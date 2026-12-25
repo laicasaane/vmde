@@ -126,7 +126,9 @@ const BUDGETS = [
     // explicit commands into a lazy chunk saved 4% with no clear gain on opening, so it was not
     // kept. 14 KB (1%) of headroom is far too little to hide an engine. The release and preview
     // pipelines now run this gate on the build they package.
-    1446,
+    // Raised 1446→1474 for Task 735 (approved by the Owner): rendering large documents in slices adds
+    // seven modules (21 KB) that opening and mode switches need. Measured 1459 KB, no engine; 1% headroom.
+    1474,
     'eager webview bundle — glue ONLY, every engine must lazy-load (addScript/fetch)',
   ],
   [

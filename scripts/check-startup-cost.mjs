@@ -67,7 +67,9 @@ const META = new URL('../media/dist/main.meta.json', import.meta.url)
 // Raised 294→437 for Task 736: 433 modules measured, Vditor and product code, no engine. 4 modules
 // (1%) of headroom: a dependency cluster of a dozen modules still fails. The evaluation time these
 // modules stand for is now measured directly (test/vscode-e2e/open-eval-probe.spec.ts, 7 to 8 ms).
-const MAX_EAGER_MODULES = 437
+// Raised 437→444 for Task 735 (approved by the Owner): 440 modules measured, seven of them the sliced
+// rendering of large documents on the open and mode-switch path. No engine; the same 1% headroom.
+const MAX_EAGER_MODULES = 444
 // Raised 34→60 for Task 736: `bridge/model-session.ts` (Task 733's per-editor text model, needed at
 // every open) measures 55.7 KB. An engine bundled as one module is far larger.
 const MAX_LARGEST_MODULE_KB = 60

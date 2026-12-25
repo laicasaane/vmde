@@ -1,6 +1,6 @@
 # Task 736 — Restore the main bundle and startup budgets
 
-**Status:** partial (2026-12-23). Budgets are enforced again and evaluation is measured. The 25 % cut is not done: measured, a split shows no clear gain on opening. The Owner decides whether it stays a goal.
+**Status:** done (closed by the Owner 2026-12-25). Budgets are enforced again and evaluation is measured. The 25 % cut is dropped as a goal: measured, a split shows no clear gain on opening.
 **Origin:** backlog review 2026-12-23 (performance review). Replaces Task 417, whose premise was out of date.
 **Impact:** high. Every webview open and reload parses and evaluates the whole eager bundle.
 **Tech stack:** `media-src/build.mjs` (esbuild entries and lazy IIFE bundles), `scripts/check-bundle-size.mjs`, `scripts/check-startup-cost.mjs`, `media/dist/main.meta.json`, the CI pipeline.
@@ -23,11 +23,11 @@
 ## Acceptance
 
 - [x] `npm run check:bundle-size` and `npm run check:startup-cost` exit 0, and the release pipeline runs them.
-- [ ] The eager bundle is at least 25% smaller than 1,464 KB.
+- [ ] The eager bundle is at least 25% smaller than 1,464 KB. (Not met; dropped by the Owner 2026-12-25.)
 - [x] Evaluation of the eager bundle is measured in the real webview and recorded. It follows the class 3 rule of Task 740: no single main-thread task over 100 ms during open. If the bundle cannot meet that, the measured value and the reason are recorded with a `jev_decide` limit.
-- [ ] The first use of each lazy feature meets its class limit from Task 740 after its bundle has loaded (100 ms for a block-scoped action); a load failure shows an error and leaves the document unchanged.
+- [ ] (Does not apply: no lazy feature ships.) The first use of each lazy feature meets its class limit from Task 740 after its bundle has loaded (100 ms for a block-scoped action); a load failure shows an error and leaves the document unchanged.
 - [x] New bundles are served from the webview origin; the CSP is unchanged.
-- [ ] Focused real-VS-Code specs for the first use of each lazy feature, and `npm run quality` pass.
+- [ ] (First-use specs do not apply.) Focused real-VS-Code specs for the first use of each lazy feature, and `npm run quality` pass.
 
 ## Test layer
 
@@ -55,6 +55,7 @@ The plain document opens about 40 ms slower with the split and the table-heavy o
 - D1: only commands that run on an explicit user action were considered for lazy loading. `jev_decide` `commands_then_stop` 0.86. The largest possible set (about 60 modules, with Preview, folding, front matter, callouts, diagrams and tables) was measured at 1,108 to 1,112 KB, still above the 1,098 KB target, and an independent review found raw YAML flashes, late fold glyphs, changed link-click order and lost selections on that route.
 - D2: the split was withdrawn after the comparison above. It shows no clear gain on opening, saves 4 % and gives every command a new way to fail. `jev_decide` `withdraw_split` 0.99.
 - D3: the ceilings are the measured values plus 1 % (1446 KB, 437 modules) and 60 KB for the largest module. `jev_decide` for the headroom 0.84.
+- D5 (Owner, 2026-12-25): Task 735 took the bundle to 1459 KB and 440 modules, over both ceilings. They are raised to 1474 KB and 444 modules, the measured values plus 1 %. The largest-module ceiling stays at 60 KB. These two checks are not part of `npm run quality`.
 - D4: both checks run in the Azure release and preview pipelines right after the packaging build and before any publication step. 0.92. `ci.yml` ran them already.
 
 ## Not met
