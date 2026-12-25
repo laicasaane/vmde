@@ -170,6 +170,8 @@ export interface UnitCaptureDeps {
   drain(): void
   /** The model is live in IR, trusted and not awaiting. */
   ready(): boolean
+  /** Proves the units a range touches (the schedule's pre-touch proof). */
+  proveForSelection?(range: Range): void
   /** The unit engine may hold the history (false while the model is off for a permanent reason). */
   claimable(): boolean
   /** The inner Vditor editor, for the render steps of a restored block; undefined without one. */
@@ -2016,6 +2018,7 @@ export function createUnitCapture(deps: UnitCaptureDeps): UnitCapture {
     restoreSliced,
     ready: () => deps.ready(),
     claimable: () => deps.claimable(),
+    proveForSelection: (range) => deps.proveForSelection?.(range),
     pending() {
       deps.drain()
       return hasPending() || held.length > 0

@@ -1846,6 +1846,9 @@ export function createModelSession(deps: ModelSessionDeps): ModelSession {
     // DOM keeps the unit engine: what is pending is held as one step of the next capture (`hold`).
     claimable: () =>
       (serving() && builtMode !== 'sv') || buildFrame !== undefined,
+    proveForSelection: (range) => {
+      if (serving()) schedule?.proveForSelection(range)
+    },
     vditor: () =>
       (win as unknown as { vditor?: { vditor?: unknown } }).vditor?.vditor,
     mode: () =>
@@ -5141,6 +5144,7 @@ export function createModelSession(deps: ModelSessionDeps): ModelSession {
     return {
       ready: () => port.ready(),
       claimable: () => port.claimable(),
+      proveForSelection: (range) => port.proveForSelection?.(range),
       pending: () => port.pending(),
       capture: () => port.capture(),
       restore: (c, side, caret) => port.restore(c, side, caret),

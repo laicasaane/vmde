@@ -44,6 +44,8 @@ export interface HistoryModelPort {
   ready(): boolean
   /** The unit engine may hold the history: true while the model is live or a rebuild frame is pending; false otherwise (the old engine holds it). */
   claimable(): boolean
+  /** Proves the units at `range` before a caret split marks them changed, so their old HTML is known. */
+  proveForSelection?(range: Range): void
   /** Something changed since the last capture (drains the observer; O(1) otherwise, no allocation). */
   pending(): boolean
   /** The windows of units whose HTML changed since the previous capture, with their HTML then and now; undefined when nothing changed. */

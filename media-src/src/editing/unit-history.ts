@@ -850,6 +850,8 @@ export function installUnitHistory(
     const elementEndpoint =
       selection.anchorNode?.nodeType !== Node.TEXT_NODE ||
       selection.focusNode?.nodeType !== Node.TEXT_NODE
+    // The split marks the paragraph changed: its HTML must be known before, or Undo has no side to restore.
+    deps.port()?.proveForSelection?.(range)
     splitAtRangeStart(range)
     if (elementEndpoint && selection.anchorNode && selection.focusNode) {
       // The same live endpoints, written again: a transparent write that keeps any caret intent.

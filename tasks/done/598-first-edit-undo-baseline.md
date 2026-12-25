@@ -190,6 +190,8 @@ Chosen design: seed the baseline at the user's first action, just before it chan
 - **Drop limitation.** In real VS Code the drop is seeded, but VS Code's webview host frame cancels every drop, so no drop edit reaches the editor; this predates Task 598 (S4). The drop edit is verified only in the Chromium harness.
 - **Residuals:** IME as the first edit stays uncovered (ruling Q2). The Task 617 whole-document Delete path is unchanged and owned by Task 617.
 
+**Later fix (Owner, 2026-12-25): a first key typed before the paragraph's background proof.** The cold Mermaid test case failed about once in 25 attempts. The seed splits the caret's text node (`splitAtCaret`, `editing/unit-history.ts`). When the unit model had not proven that paragraph yet, the split marked it changed while its HTML was unknown, so the history entry had no `before` side; Undo was refused and the history dropped. The diagram plays no part: with the background proofs switched off, 7 of 7 attempts failed, and 21 of 21 passed once the units at the caret are proven before the split (`HistoryModelPort.proveForSelection`). Unit test: "the first key in … that no idle proof reached is undone" (paragraph, non-canonical bytes, list item, table cell); all four fail without the fix.
+
 ## Acceptance
 
 - [x] The first edit, in any mode and by typing, a format command, paste or drop, is undone exactly, and the host becomes clean. A second Undo does nothing, and Redo restores the edit. (Real VS Code: typing in three modes, Ctrl+B and the Bold command, paste, clipboard Cut, mode switches. A drop is seeded in real VS Code, but VS Code's webview host cancels every drop, which predates this task; the drop edit is verified in Chromium.)

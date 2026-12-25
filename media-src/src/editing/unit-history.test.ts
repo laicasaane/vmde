@@ -98,6 +98,7 @@ interface Hook {
   settled(vditor: unknown): boolean
   moves(vditor: unknown): number
   ownsHistoryNow(vditor: unknown): boolean
+  depth(vditor: unknown): { undo: number; redo: number }
 }
 const hookOf = () =>
   (window as unknown as { __vmdeUnitHistory: Hook }).__vmdeUnitHistory
@@ -1497,8 +1498,7 @@ describe('B-14: one flush per Undo and Redo', () => {
    * The unit engine over a real model session (its history port restores the units), real Lute,
    * the real caret authority and the probe's IR root shape `div.vditor-ir > pre.vditor-reset`.
    */
-  function sessionRig(factor: Factor) {
-    const markdown = tableHeavyMarkdown(factor)
+  function sessionRig(factor: Factor, markdown = tableHeavyMarkdown(factor)) {
     const container = document.createElement('div')
     container.className = 'vditor-ir'
     const root = document.createElement('pre')
@@ -1567,6 +1567,41 @@ describe('B-14: one flush per Undo and Redo', () => {
       },
     }
   }
+
+  // The rig runs no idle proof, so the first key finds every unit unproven, as a key typed right after
+  // opening does. The seed's caret split must not mark the unit changed before its HTML is known: Undo
+  // then had no side to restore, refused, and dropped the history.
+  it.each([
+    ['a paragraph', 'alpha bravo\n\nother\n', 'p'],
+    ['a paragraph in non-canonical bytes', 'alpha __bravo__\n\nother\n', 'p'],
+    ['a list item', '- alpha\n- bravo\n', 'li'],
+    ['a table cell', '| alpha | b |\n| - | - |\n| c | d |\n', 'th'],
+  ])(
+    'the first key in %s that no idle proof reached is undone',
+    (_name, markdown, selector) => {
+      const r = sessionRig(1, markdown)
+      const walker = document.createTreeWalker(
+        r.root.querySelector(selector) as Element,
+        NodeFilter.SHOW_TEXT,
+      )
+      const text = walker.nextNode() as Text
+      collapseAt(text, 2)
+      expect(r.hook.seedBaseline(r.vditor)).toBe(true)
+      // The key's own pre-touch proof runs after the seed, then the character arrives.
+      text.parentElement?.dispatchEvent(
+        new Event('beforeinput', { bubbles: true }),
+      )
+      text.data += 'x'
+      collapseAt(text, 3)
+      r.hook.record(r.vditor)
+      expect(r.sync()).toBe(markdown.replace('al', 'alx'))
+      r.hook.undo(r.vditor)
+      expect(r.hook.depth(r.vditor)).toEqual({ undo: 1, redo: 1 })
+      expect(r.sync()).toBe(markdown)
+      r.hook.redo(r.vditor)
+      expect(r.sync()).toBe(markdown.replace('al', 'alx'))
+    },
+  )
 
   describe.each(FACTORS)('factor %i', (factor) => {
     it.each(['cell', 'item', 'paragraph', 'code block'] as const)(
