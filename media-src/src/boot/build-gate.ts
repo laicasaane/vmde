@@ -12,7 +12,7 @@
 // (Undo seed, edit sync). Backspace removes the last recorded character. Any other refused edit (Enter,
 // Delete, a chord, paste, composition) ends the recording, so the replay is always the start of what
 // the user typed and never joins text around a missing part. Navigation keys and the workbench chords
-// (save, palette, close, copy) pass.
+// (save, palette, close, copy) pass. A mode chosen in the toolbar meanwhile is kept and applied after the release.
 import { writeSelection } from '../util/selection-write'
 import { sessionState } from './editor-session-state'
 
@@ -28,6 +28,8 @@ interface LockState {
   click: AimedText | null
   /** Task 735: the lock of a mode switch (boot/sliced-switch.ts); see `acquireBuildLock`. */
   modeSwitch: boolean
+  /** The edit mode chosen in the toolbar during the build; `applyMode` clicks it after the release. */
+  chosenMode: string | null
 }
 
 /** A place in the text: the overlay and the finished surface hold the same rendered blocks, but not at
@@ -211,18 +213,72 @@ function onEditEvent(event: Event): void {
   refuse(event, state)
 }
 
-/** The toolbar's edit-mode menu and its mode choices. */
-const MODE_CHOICE =
-  '.vditor-toolbar [data-mode], .vditor-toolbar [data-type="edit-mode"]'
+/** The toolbar's edit-mode menu button, and the mode choices in its panel. */
+const MODE_MENU = '.vditor-toolbar [data-type="edit-mode"]'
+const MODE_CHOICE = '.vditor-toolbar [data-mode]'
+const OVERLAY = '#vmde-prerender'
+
+/** Keeps the mode chosen by `choice` (the last one wins) and closes the panel, as the choice itself does. */
+function keepMode(choice: HTMLElement, state: LockState): void {
+  state.chosenMode = choice.dataset.mode ?? null
+  if (choice.parentElement) choice.parentElement.style.display = 'none'
+}
+
+/** Clicks the kept mode in a task of its own, after the owner of the build finished its work. A build
+ *  that holds the editor by then keeps the choice in turn. */
+function applyMode(mode: string): void {
+  setTimeout(() => {
+    const choices = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        `${MODE_CHOICE}[data-mode="${mode}"]`,
+      ),
+    )
+    choices.find((choice) => !choice.closest(OVERLAY))?.click()
+  }, 0)
+}
+
+/** Opens or closes the mode menu of the overlay's toolbar. That toolbar is a copy without listeners
+ *  (chrome/prerender-overlay.ts) and covers the real one until the open is complete. */
+function toggleCopiedMenu(button: Element): void {
+  const panel = button.parentElement?.querySelector<HTMLElement>('.vditor-hint')
+  if (!panel || button.classList.contains('vditor-menu--disabled')) return
+  const open = panel.style.display !== 'block'
+  panel.style.display = open ? 'block' : 'none'
+  // The side as Vditor picks it (toolbar/setToolbar.ts `toggleSubMenu`).
+  const toolbar = button.closest('.vditor-toolbar') ?? button
+  const room =
+    toolbar.getBoundingClientRect().right - button.getBoundingClientRect().right
+  panel.classList.toggle('vditor-panel--left', open && room < 250)
+}
+
+/** True for a press the edit-mode menu may handle now. A choice made during any other build than a mode
+ *  switch is kept instead, and refused like the rest of the toolbar. */
+function passesToModeMenu(
+  event: Event,
+  target: Element,
+  state: LockState,
+): boolean {
+  // The menu writes nothing into the document, so it opens during any build.
+  const menu = target.closest(MODE_MENU)
+  if (menu) {
+    if (menu.closest(OVERLAY) && event.type === 'click') toggleCopiedMenu(menu)
+    return true
+  }
+  const choice = target.closest<HTMLElement>(MODE_CHOICE)
+  if (!choice) return false
+  // During a mode switch the choice reaches Vditor, so a second click can cancel the switch or take
+  // Source (boot/sliced-switch.ts decides what it does).
+  if (state.modeSwitch) return true
+  if (event.type === 'click') keepMode(choice, state)
+  return false
+}
 
 function onPointer(event: Event): void {
   const state = held
   const target = event.target
   if (!state || !(target instanceof Element)) return
-  // Task 735: during a mode switch the mode choice still reaches Vditor, so a second click can cancel
-  // the switch or take Source (boot/sliced-switch.ts decides what it does).
-  if (state.modeSwitch && target.closest(MODE_CHOICE)) return
-  const overlay = target.closest('#vmde-prerender')
+  if (passesToModeMenu(event, target, state)) return
+  const overlay = target.closest(OVERLAY)
   const inRoot = state.root?.contains(target) ?? false
   // The partial surface takes no press: Vditor would toggle a checkbox or open a marker in it.
   if (inRoot || target.closest('.vditor-toolbar')) refuse(event, state)
@@ -370,6 +426,7 @@ export function acquireBuildLock(
     refused: 0,
     click: null,
     modeSwitch: options.modeSwitch === true,
+    chosenMode: null,
   }
   held = state
   sessionState.streaming = true
@@ -396,7 +453,9 @@ export function acquireBuildLock(
     },
     release() {
       const text = state.typed.join('')
-      if (!drop() || !state.root || !(text || state.click)) return
+      if (!drop()) return
+      if (state.chosenMode) applyMode(state.chosenMode)
+      if (!state.root || !(text || state.click)) return
       if (restoreCaret(state, state.root) && text) insertTyped(state.root, text)
     },
     abandon: state.abandon,

@@ -349,11 +349,93 @@ describe('build gate of a mode switch', () => {
     ).toBe(true)
   })
 
-  it('a plain lock still refuses the mode choice', () => {
-    acquireBuildLock(root)
-    expect(
-      press(document.querySelector('[data-mode]')!, 'click').defaultPrevented,
-    ).toBe(true)
+  describe('a mode choice while a document opens', () => {
+    const chosen: string[] = []
+    let choices: HTMLElement[]
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      chosen.length = 0
+      const toolbar = document.querySelector('.vditor-toolbar') as HTMLElement
+      toolbar.innerHTML =
+        '<div><button data-type="edit-mode">M</button><div class="vditor-hint" style="display: block"><button data-mode="wysiwyg">W</button><button data-mode="sv">S</button></div></div>'
+      choices = Array.from(toolbar.querySelectorAll('[data-mode]'))
+      for (const choice of choices)
+        choice.addEventListener('click', () => {
+          chosen.push(choice.dataset.mode ?? '')
+        })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('opens the menu, keeps the last choice and applies it once after the release', () => {
+      const lock = acquireBuildLock(root)
+      const menu = document.querySelector('[data-type="edit-mode"]')!
+      expect(press(menu, 'click').defaultPrevented).toBe(false)
+      expect(press(choices[1], 'click').defaultPrevented).toBe(true)
+      press(choices[0], 'click')
+      const panel = document.querySelector('.vditor-hint') as HTMLElement
+      expect(panel.style.display).toBe('none')
+      vi.runAllTimers()
+      expect(chosen).toEqual([])
+      lock.release()
+      // In a task of its own: the owner of the build finishes its own work first.
+      expect(chosen).toEqual([])
+      vi.runAllTimers()
+      expect(chosen).toEqual(['wysiwyg'])
+      acquireBuildLock(root).release()
+      vi.runAllTimers()
+      expect(chosen).toEqual(['wysiwyg'])
+    })
+
+    it('works in the toolbar copy of the overlay, which has no listeners of its own', () => {
+      const toolbar = document.querySelector('.vditor-toolbar') as HTMLElement
+      const overlay = document.createElement('div')
+      overlay.id = 'vmde-prerender'
+      overlay.append(toolbar.cloneNode(true))
+      document.body.prepend(overlay)
+      const panel = overlay.querySelector('.vditor-hint') as HTMLElement
+      const menu = overlay.querySelector('[data-type="edit-mode"]')!
+      panel.style.display = 'none'
+      const lock = acquireBuildLock(root)
+      press(menu, 'click')
+      expect(panel.style.display).toBe('block')
+      press(menu, 'click')
+      expect(panel.style.display).toBe('none')
+      press(menu, 'click')
+      press(overlay.querySelector('[data-mode="sv"]')!, 'click')
+      expect(panel.style.display).toBe('none')
+      lock.release()
+      vi.runAllTimers()
+      // The real toolbar's choice is clicked, also when the copy is still there.
+      expect(chosen).toEqual(['sv'])
+      menu.classList.add('vditor-menu--disabled')
+      acquireBuildLock(root)
+      press(menu, 'click')
+      expect(panel.style.display).toBe('none')
+    })
+
+    it('waits for the next build when one starts before it is applied', () => {
+      const lock = acquireBuildLock(root)
+      press(choices[1], 'click')
+      lock.release()
+      const next = acquireBuildLock(root)
+      vi.runAllTimers()
+      expect(chosen).toEqual([])
+      next.release()
+      vi.runAllTimers()
+      expect(chosen).toEqual(['sv'])
+    })
+
+    it('drops the choice when the build is given up', () => {
+      const lock = acquireBuildLock(root)
+      press(choices[1], 'click')
+      lock.abandon()
+      vi.runAllTimers()
+      expect(chosen).toEqual([])
+    })
   })
 
   it('a press on the old surface ends the recording; text typed before it replays in the new root', () => {

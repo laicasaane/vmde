@@ -507,6 +507,58 @@ test('a second click during a switch build: the old mode cancels, typed text is 
   expect(text.startsWith(`---\n${token}title:`)).toBe(true)
 })
 
+// A mode chosen while the document is still opening is applied once the surface is complete.
+test('a mode clicked during a sliced open is applied when the open completes', async ({
+  workbox,
+  evaluateInVSCode,
+  baseDir,
+}) => {
+  test.setTimeout(180_000)
+  const source = tableHeavyMarkdown(16)
+  const file = path.join(baseDir, 'sliced-open-mode.md')
+  writeFileSync(file, source)
+  const frame = await openSliced(workbox, evaluateInVSCode, file)
+  await frame
+    .locator('.vditor-ir .vmde-streaming')
+    .first()
+    .waitFor({ state: 'attached', timeout: 60_000 })
+  // Real presses of the menu button, then of the choice in its panel. `locator.click()` waits for the
+  // page to settle, which here is the end of the open.
+  const pressAt = async (selector: string) => {
+    const target = frame.locator(selector).first()
+    await expect
+      .poll(async () => (await target.boundingBox())?.width ?? 0, {
+        timeout: 5_000,
+        message: `${selector} is shown`,
+      })
+      .toBeGreaterThan(0)
+    const box = await target.boundingBox()
+    if (!box) throw new Error(`${selector} has no box`)
+    await workbox.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  }
+  // The toolbar on screen is the overlay's copy; the real one lies under it.
+  await pressAt('#vmde-prerender [data-type="edit-mode"]')
+  await pressAt('#vmde-prerender [data-mode="wysiwyg"]')
+  const currentMode = () =>
+    frame
+      .locator('body')
+      .evaluate(() =>
+        (
+          window as unknown as { vditor: { getCurrentMode(): string } }
+        ).vditor.getCurrentMode(),
+      )
+  expect(
+    (await readOpen(frame)).metrics.completeMs,
+    'the choice was made before the open completed',
+  ).toBeUndefined()
+  expect(await currentMode()).toBe('ir')
+  await waitComplete(frame)
+  await expect
+    .poll(currentMode, { timeout: 60_000, message: 'the choice is applied' })
+    .toBe('wysiwyg')
+  expect(await docText(evaluateInVSCode, file)).toBe(source)
+})
+
 // Task 735: a change of the file from outside that the unit path cannot place replaces the surface in
 // slices. The whole `setValue` took 0.5 to 1.9 s in one task at this size.
 test('an outside change of a medium document renders in slices and keeps caret, scroll and bytes', async ({
